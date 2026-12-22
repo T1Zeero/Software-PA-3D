@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Simulador de radiografia de soldas</title>
+<meta name="description" content="Simulador 3D de ensaio radiográfico de soldas: técnica, exposição, IQI, defeitos e treino de laudo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+[hidden]{display:none!important}
+:root{color-scheme:dark;--bg:#0f1113;--panel:#181b1f;--panel2:#1f2328;--line:#2c3137;--ink:#e9ecef;--mute:#9aa3ad;--acc:#ff6a3d;--gate:#d6c400;--cy:#7ad3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip;padding:14px max(1.4vw,16px,env(safe-area-inset-right,0px)) 28px max(1.4vw,16px,env(safe-area-inset-left,0px))}
+header.top{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:8px 24px;align-items:center;margin-bottom:12px}
+h1{font-size:clamp(24px,2.6vw,34px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:700;white-space:nowrap}
+.scenbox{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
+.scenbox label{font-size:14px;color:var(--mute)}
+.scenbox select{max-width:100%;flex:1 1 280px}
+#scenNote{grid-column:1/-1;margin:0;color:var(--mute);font-size:14px;max-width:110ch}
+#warn{grid-column:1/-1;margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px}
+#warn li{font-size:13px;background:#3a2a12;color:#ffd58a;border:1px solid #6b4b16;border-radius:6px;padding:3px 8px}
+@media(max-width:700px){header.top{grid-template-columns:minmax(0,1fr)}h1{white-space:normal}}
+select,input[type=number]{background:#111417;color:var(--ink);border:1px solid #3a4048;border-radius:6px;font:inherit;font-size:15px;padding:6px 8px;min-height:36px}
+select:focus,input:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button{font:inherit;cursor:pointer}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.card h2{font-size:14px;font-weight:600;margin:0;display:flex;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;align-items:baseline}
+.card h2 span{color:var(--mute);font-weight:400;font-size:13px}
+.fig{position:relative}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:4px}
+#v3d{grid-area:v3d;padding:0;overflow:hidden;position:relative;min-height:440px}
+#v3dhost{position:absolute;inset:0}
+#v3dhost canvas{display:block}
+.ov{position:absolute;left:10px;right:10px;top:10px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;pointer-events:none}
+.ov>*{pointer-events:auto}
+.ov .hint{font-size:13px;color:var(--mute);background:rgba(15,17,19,.7);padding:4px 8px;border-radius:6px;pointer-events:none}
+.seg{display:inline-grid;grid-auto-flow:column;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:rgba(15,17,19,.8)}
+.seg button{background:none;border:0;color:var(--mute);font-size:13px;padding:6px 10px;min-height:32px}
+.seg button[aria-pressed=true]{background:var(--acc);color:#1a0d08;font-weight:600}
+.btn{background:#262b31;border:1px solid #3a4048;color:var(--ink);font-size:14px;border-radius:6px;padding:6px 12px;min-height:36px;white-space:nowrap}
+.btn:hover{border-color:var(--mute)}
+.btn.on{background:var(--acc);color:#1a0d08;border-color:var(--acc);font-weight:600}
+#bar{grid-area:bar;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:10px 18px;align-items:start}
+@media(max-width:1000px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#bar .ctl:first-child{grid-column:1/-1}}
+@media(max-width:560px){#bar{grid-template-columns:minmax(0,1fr)}}
+.ctl{display:flex;flex-direction:column;gap:4px}
+.ctl label{display:flex;justify-content:space-between;gap:8px;font-size:14px;flex-wrap:wrap}
+.ctl output{font:13px "IBM Plex Mono",monospace;color:var(--acc);white-space:nowrap}
+.ctl small{color:var(--mute);font-size:13px}
+.ctl .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px;margin:0}
+#read{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:2px;border-top:1px solid var(--line);padding-top:8px}
+#read div{display:flex;flex-direction:column;padding:4px 6px;border-radius:5px}
+#read span{font-size:12px;color:var(--mute)}
+#read b{font:600 16px "IBM Plex Mono",monospace;white-space:nowrap}
+#read .hot{background:#3b1b10}
+#read .hot b{color:#ff9a72}
+#setup{grid-area:setup;padding:0;overflow:hidden}
+#tabs{display:flex;flex-wrap:wrap;gap:2px;padding:8px 8px 0;border-bottom:1px solid var(--line);background:var(--panel2)}
+#tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mute);font-size:14px;padding:8px 8px 7px;min-height:38px}
+#tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+#form{padding:12px;display:flex;flex-direction:column;gap:12px}
+@media(min-width:1280px){#form{max-height:calc(100vh - 140px);overflow:auto}}
+.fields{display:grid;gap:8px 14px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:780px) and (max-width:1279px){.fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.fld{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px}
+.fld>span:first-child{color:#cdd3d9}
+.fld select{max-width:62%}
+.fld.chk{justify-content:flex-start;cursor:pointer}
+.fld.chk input{accent-color:var(--acc);width:17px;height:17px;flex:none}
+.num{display:flex;align-items:center;gap:6px;flex:none}
+.num input{width:88px;text-align:right}
+.num i{font-style:normal;color:var(--mute);font-size:13px;min-width:30px}
+.der{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:0;border-top:1px solid var(--line)}
+.der div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #24282d;font-size:14px}
+.der dt{color:var(--mute)}.der dd{margin:0;font-family:"IBM Plex Mono",monospace;white-space:nowrap}
+.warn{color:#ffb454}.ok{color:#5fd38d}
+details summary{cursor:pointer;color:var(--cy);font-size:14px;padding:4px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font:13px "IBM Plex Mono",monospace}
+th,td{padding:4px 6px;text-align:right;border-bottom:1px solid #24282d;white-space:nowrap}
+th{color:var(--mute);font-weight:400;font-family:"IBM Plex Sans",sans-serif}
+.note{font-size:13px;color:var(--mute);margin:0}
+ul.defs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+ul.defs li{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:8px}
+.dh{display:grid;grid-template-columns:18px 12px minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:14px}
+.dh input{accent-color:var(--acc);width:16px;height:16px}
+.dh i{width:12px;height:12px;border-radius:3px;display:block}
+.dh span{grid-column:3;color:var(--mute);font:12px "IBM Plex Mono",monospace}
+.dh button{grid-row:1/3;grid-column:4;background:#262b31;border:1px solid #3a4048;color:var(--ink);border-radius:5px;font-size:13px;padding:6px 12px;min-height:34px}
+ul.defs details{margin-top:6px}
+ul.defs details .fields{margin-top:6px;grid-template-columns:minmax(0,1fr)!important}
+.ghost{background:none;border:1px solid #5a3a32;color:#ff9a72;border-radius:6px;font-size:13px;padding:6px 10px;margin-top:8px}
+.add{display:flex;gap:8px;flex-wrap:wrap}
+.add select{flex:1 1 180px}
+.add button{background:var(--acc);border:0;color:#1a0d08;font-weight:600;border-radius:6px;padding:8px 12px;min-height:36px}
+.trainrow{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
+.trainrow .ghost{margin:0}
+.mini{background:#262b31;border:1px solid #3a4048;color:var(--ink);border-radius:5px;font-size:12px;padding:3px 8px}
+
+/* ===== radiografia ===== */
+#read{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:600px){#read{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#tabs button{font-size:13.5px;padding:8px 6px 7px}
+.app{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);grid-template-areas:"film" "bar" "v3d" "cut" "chk" "res" "setup"}
+@media(min-width:780px){.app{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"film film" "bar bar" "v3d cut" "res res" "chk chk" "setup setup"}}
+@media(min-width:1280px){.app{grid-template-columns:340px minmax(0,1.08fr) minmax(0,1fr);grid-template-areas:"setup film film" "setup bar bar" "setup v3d cut" "setup res chk";grid-template-rows:auto auto auto 1fr}}
+#film{grid-area:film}#cut{grid-area:cut}#res{grid-area:res}#chk{grid-area:chk}
+#filmFig{height:clamp(220px,37vw,470px)}
+#filmFig canvas{cursor:crosshair;touch-action:pan-y}
+#cut .fig{height:440px}
+.tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mute)}
+.tools label{display:flex;gap:6px;align-items:center}
+.tools input[type=range]{width:110px;height:24px}
+.tools input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px}
+#dens{margin-left:auto;font:600 15px "IBM Plex Mono",monospace;color:var(--ink);min-width:21ch;text-align:right;white-space:nowrap}
+#calc{font:12px "IBM Plex Mono",monospace;color:var(--acc)}
+.rows{list-style:none;margin:0;padding:0}
+.rows li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;padding:7px 0;border-bottom:1px solid #24282d;font-size:14px;align-items:baseline}
+.rows li>i{font-style:normal;font-weight:700}
+.rows b{font:600 13px "IBM Plex Mono",monospace;text-align:right}
+.rows small{grid-column:2/-1;color:var(--mute);font-size:13px}
+.rows .y{color:#5fd38d}.rows .n{color:#ff7b6b}.rows .q{color:#ffb454}
+.rows button{grid-column:2;justify-self:start;margin-top:4px}
+.mini{min-height:32px;font-size:13px}
+#train{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px}
+#train .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#marks{list-style:none;margin:0;padding:0;display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr))}
+#marks li{display:flex;gap:8px;align-items:center;font-size:13px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px;flex-wrap:wrap}
+#marks select{flex:1 1 150px;font-size:14px}
+header.top p a{color:var(--cy)}
+@media(max-width:780px){#cut .fig{height:380px}#v3d{min-height:380px}#dens{margin-left:0;text-align:left;width:100%}.btn,.mini,#tabs button{min-height:40px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Simulador de radiografia de soldas</h1>
+  <div class="scenbox"><label for="scen">Situação de campo</label><select id="scen"></select></div>
+  <p id="scenNote"></p>
+  <ul id="warn"></ul>
+</header>
+<main class="app">
+  <aside class="card" id="setup" aria-label="Configuração"><div id="tabs" role="tablist"></div><div id="form"></div></aside>
+  <section class="card" id="film" aria-label="Radiografia">
+    <h2><b>Radiografia no negatoscópio</b><span id="calc"></span></h2>
+    <div class="tools">
+      <label>Brilho <input type="range" id="bri" min="-1.5" max="1.5" step="0.05" value="0"></label>
+      <label>Contraste <input type="range" id="con" min="0.4" max="4" step="0.05" value="1"></label>
+      <span class="seg" id="zoom"><button data-z="1" aria-pressed="true">1×</button><button data-z="2" aria-pressed="false">2×</button><button data-z="4" aria-pressed="false">4×</button></span>
+      <label><input type="checkbox" id="lupa" checked> Lupa</label>
+      <label><input type="checkbox" id="gab"> Gabarito</label>
+      <label><input type="checkbox" id="posi"> Inverter</label>
+      <output id="dens"></output>
+    </div>
+    <div class="fig" id="filmFig"><canvas id="filmcv" aria-label="Imagem radiográfica simulada"></canvas></div>
+    <div id="train">
+      <div class="row"><button class="btn" id="trNew">Treinar laudo</button><button class="btn" id="trFix" hidden>Corrigir laudo</button><button class="btn" id="trEnd" hidden>Sair do treino</button><span class="note" id="trMsg">Sorteia uma solda com defeitos escondidos para você marcar e classificar.</span></div>
+      <ul id="marks" hidden></ul>
+    </div>
+  </section>
+  <section class="card" id="bar" aria-label="Posição e exposição">
+    <div class="ctl"><label for="pos">Posição do filme ao longo do cordão <output id="posO"></output></label><input type="range" id="pos" min="0" max="300" step="1"></div>
+    <div class="ctl"><label for="sx">Deslocamento da fonte em X <output id="sxO"></output></label><input type="range" id="sx" min="-400" max="400" step="1"></div>
+    <div class="ctl"><label for="sfd">Distância fonte-filme <output id="sfdO"></output></label><input type="range" id="sfd" min="100" max="1500" step="5"></div>
+    <div id="read"></div>
+  </section>
+  <section class="card" id="v3d" aria-label="Vista 3D"><div id="v3dhost"></div>
+    <div class="ov"><span style="display:flex;flex-wrap:wrap;gap:6px"><span class="seg" id="cam3d"><button data-c="peca" aria-pressed="true">Peça</button><button data-c="tudo" aria-pressed="false">Conjunto</button></span><span class="seg" id="mode3d"><button data-m="raiox" aria-pressed="true">Transparente</button><button data-m="corte" aria-pressed="false">Corte</button></span><button class="btn" id="recenter" style="min-height:32px;padding:4px 10px">Recentrar</button></span></div>
+  </section>
+  <section class="card" id="cut"><h2>Corte e perfil de densidade <span id="cutT"></span></h2><div class="fig"><canvas id="cutcv"></canvas></div><p class="note">Clique na radiografia para escolher a posição do corte. A faixa verde é a densidade aceita pelo ASME V.</p></section>
+  <section class="card" id="res"><h2>O que o filme mostra <span>contraste contra o grão do filme</span></h2><ul class="rows" id="resL"></ul></section>
+  <section class="card" id="chk"><h2>Verificação da técnica <span id="chkN"></span></h2><ul class="rows" id="chkL"></ul><p class="note">Critérios resumidos do ASME V Artigo 2, da ISO 17636-1 e da ISO 19232-3, para estudo. Confira sempre a edição da norma e o procedimento aplicável.</p></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/environments/RoomEnvironment.js"></script>
+<script src="model.js"></script>
+<script src="views.js"></script>
+<script src="scene.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
