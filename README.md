@@ -18,7 +18,7 @@ Fica na pasta `radiografia/`, separado do simulador de ultrassom.
 
 - Técnicas: chapa, panorâmica, parede dupla com vista simples e parede dupla com vista dupla (elipse).
 - Fontes: raios X de 60 a 450 kV, Ir-192, Se-75, Co-60 e Yb-169, com atividade, foco e tempo de exposição.
-- 20 tipos de defeito e artefato editáveis, 12 situações de campo e modo de treino com correção do laudo.
+- 18 tipos de defeito e 3 artefatos de filme editáveis, 12 situações de campo e modo de treino com correção do laudo.
 - IQI de fios (ISO e ASTM) e de furos, verificação resumida por ASME V e ISO 17636-1.
 
 Modelo: traçado de raios pela geometria da solda, espectro de energias com coeficientes de atenuação do NIST, radiação espalhada por fator de acúmulo aproximado, penumbra geométrica e inerente, curva e granulação do filme. Os tempos de exposição são estimativas e devem ser calibrados com a carta do equipamento.
