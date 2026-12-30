@@ -135,16 +135,37 @@ RT.build = function (cfg) {
 
 /* processos: ondas (amplitude, passo mm), variação de largura, irregularidade da raiz, distância entre paradas, largura de um cordão */
 RT.PROC = {
-  er: { nome: 'Eletrodo revestido', a: .15, p: 2.3, wd: .06, rz: .24, st: 95, lb: 13 }, tig: { nome: 'TIG', a: .06, p: 1.3, wd: .03, rz: .1, st: 70, lb: 9 },
-  mig: { nome: 'MIG/MAG ou arame tubular', a: .1, p: 1.9, wd: .05, rz: .16, st: 260, lb: 15 }, sub: { nome: 'Arco submerso', a: .035, p: 3.6, wd: .015, rz: .08, st: 1e9, lb: 32 }
+  er: { nome: 'Eletrodo revestido', a: .15, p: 2.3, wd: .06, rz: .24, st: 95, lb: 13 }, tiger: { nome: 'TIG na raiz e eletrodo revestido', a: .15, p: 2.3, wd: .06, rz: .1, st: 95, lb: 13, raiz: 'tig' },
+  tig: { nome: 'TIG', a: .06, p: 1.3, wd: .03, rz: .1, st: 70, lb: 9 }, mig: { nome: 'MIG/MAG, arame sólido', a: .1, p: 1.9, wd: .05, rz: .16, st: 260, lb: 15 },
+  tub: { nome: 'Arame tubular com fluxo', a: .11, p: 2.1, wd: .05, rz: .18, st: 260, lb: 16 }, sub: { nome: 'Arco submerso', a: .035, p: 3.6, wd: .015, rz: .08, st: 1e9, lb: 32 }
 };
+/* região soldada com TIG quando a raiz é TIG e o enchimento é eletrodo: últimos milímetros da raiz (no X, em volta do nariz) */
+RT.zonaTig = c => { const T = c.weld.T, h = Math.min(6, T * .4); return c.weld.type === 'X' ? [T / 2 - h / 2, T / 2 + h / 2] : [T - h, T]; };
+/* defeito que o processo não gera: devolve o motivo, ou null se ele pode existir */
+RT.impede = function (c, d) {
+  const p = c.weld.proc, esc = /^escoria/.test(d.type);
+  if (esc && p === 'tig') return 'o TIG não usa fluxo e não forma escória';
+  if (d.type === 'tungstenio' && p !== 'tig' && p !== 'tiger') return 'só o TIG usa eletrodo de tungstênio';
+  if (d.type === 'respingo' && p === 'sub') return 'no arco submerso o arco fica coberto pelo fluxo';
+  if (p === 'tiger' && d.d != null && (esc || d.type === 'tungstenio')) { const [a, b] = RT.zonaTig(c), tig = d.d > a && d.d <= b + 50, z = RT.f1(a) + ' a ' + RT.f1(b) + ' mm';
+    if (esc && tig) return 'nesta profundidade o cordão é TIG (' + z + ') e não forma escória'; if (!esc && !tig) return 'o tungstênio só pode estar na parte soldada com TIG (' + z + ')'; }
+  return null;
+};
+/* defeito possível, mas incomum no processo */
+RT.incomum = function (c, d) {
+  const p = c.weld.proc; if (/^escoria/.test(d.type) && p === 'mig') return 'incomum com arame sólido, que não tem fluxo. Pode ser óxido ou silicato preso entre passes';
+  if (d.type === 'cordao-oco' && p !== 'er') return 'típico da raiz com eletrodo revestido, incomum neste processo'; if (d.type === 'poro-vermic' && p === 'tig') return 'típica do arame tubular, incomum no TIG'; if (d.type === 'respingo' && p === 'tig') return 'incomum no TIG';
+  return null;
+};
+RT.ativo = (c, d) => d.on && !RT.impede(c, d);
 /* relevo das faces externa (0) e interna (1) numa grade x-s: cordões paralelos, ondas em V, paradas de eletrodo e textura do metal de solda */
 function heights(C) {
   const w = C.cfg.weld, W = C.W, key = JSON.stringify([w, C.pipe, C.len, C.cfg.mat]); if (key === lutKey) return lutVal;
-  const dx = .1, ds = C.len > 1000 ? .45 : .3, nx = Math.ceil(2 * W.Xm / dx) + 1, ns = Math.ceil(C.len / ds) + 2, O = new Float32Array(nx * ns), I = new Float32Array(nx * ns), P = RT.PROC[w.proc] || RT.PROC.er, on = w.ripple ? 1 : 0;
+  const dx = .1, ds = C.len > 1000 ? .45 : .3, nx = Math.ceil(2 * W.Xm / dx) + 1, ns = Math.ceil(C.len / ds) + 2, O = new Float32Array(nx * ns), I = new Float32Array(nx * ns), P0 = RT.PROC[w.proc] || RT.PROC.er, on = w.ripple ? 1 : 0;
   const aus = /inox|niquel/.test(C.cfg.mat), n2 = (a, b) => { const i = Math.floor(b), f = b - i, t = f * f * (3 - 2 * f); return noise1(a + i * 57.3) * (1 - t) + noise1(a + (i + 1) * 57.3) * t; };
-  const beads = (h, H, k, raiz) => { const n = raiz ? 1 : Math.max(1, Math.round(2 * h / P.lb)), hb = n === 1 ? h : h / n * 1.3, L = []; for (let i = 0; i < n; i++) L.push({ c: n === 1 ? 0 : -h + hb + (2 * h - 2 * hb) * i / (n - 1), h: hb, k: k + i * 17.3, H: H * (n > 1 && i % 2 ? .92 : 1) }); return L; };
+  const beads = (h, H, k, raiz) => { const n = raiz ? 1 : Math.max(1, Math.round(2 * h / P0.lb)), hb = n === 1 ? h : h / n * 1.3, L = []; for (let i = 0; i < n; i++) L.push({ c: n === 1 ? 0 : -h + hb + (2 * h - 2 * hb) * i / (n - 1), h: hb, k: k + i * 17.3, H: H * (n > 1 && i % 2 ? .92 : 1) }); return L; };
   const bead = (B, x, s, raiz) => {
+    const P = raiz && P0.raiz ? RT.PROC[P0.raiz] : P0;
     const wd = B.h * (1 + on * P.wd * (raiz ? 1.9 : 1) * (noise1(s / 11 + B.k) + .45 * noise1(s / 3.1 + B.k * 2))), xc = B.c + on * P.wd * B.h * .5 * noise1(s / 17 + B.k * 5), q = 1 - ((x - xc) / wd) ** 2; if (q <= 0) return 0;
     if (!on) return B.H * Math.pow(q, .65);
     const u = (x - xc) / wd, lag = u * u * Math.min(4.5, B.h * .55), ph = (s + lag) / P.p + .55 * noise1(s / 6 + B.k), tri = ph - Math.floor(ph), am = P.a * (raiz ? .7 : 1) * (.7 + .5 * noise1(s / 4.3 + B.k * 7));
@@ -252,7 +273,7 @@ const degrau = (C, x) => { const h = C.cfg.weld.hilo, t = clamp((x - C.W.g2 + .3
 function defectParts(C) {
   const W = C.W, T = C.T, out = [], slag = RT_slag(C);
   for (const d of C.cfg.defects) {
-    if (!d.on) continue; const r = RT.rng(d.seed || 7), P = [], F = []; const y1 = d.y, y2 = d.y + d.comp, ym = (y1 + y2) / 2, sd = d.lado === 'dir' ? 1 : -1, dd = z => clamp(z, .1, T - .1);
+    if (!RT.ativo(C.cfg, d)) continue; const r = RT.rng(d.seed || 7), P = [], F = []; const y1 = d.y, y2 = d.y + d.comp, ym = (y1 + y2) / 2, sd = d.lado === 'dir' ? 1 : -1, dd = z => clamp(z, .1, T - .1);
     const g = { def: d, solids: P, surf: null, film: null };
     switch (d.type) {
       case 'trinca-raiz': case 'trinca-long': { const rz = d.type === 'trinca-raiz', xe = rz ? sd * Math.max(.5, W.inHalf - .3) : d.x, h = Math.min(d.h, T - .2), z = rz ? T - h / 2 : clamp(d.d, h / 2, T - h / 2), n = Math.max(2, Math.round(d.comp / 1.4)), L = d.comp / n, am = rz ? .45 : .95; let x = xe, dr = 0;
@@ -553,7 +574,7 @@ RT.judge = function (C, d, f, L, code) {
 };
 /* laudo da junta: só entra o que o filme mostra */
 RT.laudo = function (C, film, code) {
-  const V = C.cfg.defects.filter(d => { const f = film.defs.find(x => x.id === d.id); return d.on && f && !f.fora && f.nivel >= 2 && !RT.DEF_TYPES[d.type].filme; }), it = V.map(d => { const [ok, mot] = RT.judge(C, d, film.defs.find(x => x.id === d.id), V, code); return { d, ok, mot }; });
+  const V = C.cfg.defects.filter(d => { const f = film.defs.find(x => x.id === d.id); return RT.ativo(C.cfg, d) && f && !f.fora && f.nivel >= 2 && !RT.DEF_TYPES[d.type].filme; }), it = V.map(d => { const [ok, mot] = RT.judge(C, d, film.defs.find(x => x.id === d.id), V, code); return { d, ok, mot }; });
   return { it, ok: !it.some(i => i.ok === false) };
 };
 RT._t = { patch, trace, R };
