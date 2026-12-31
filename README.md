@@ -19,7 +19,7 @@ Fica na pasta `radiografia/`, separado do simulador de ultrassom.
 - Técnicas: chapa, panorâmica, parede dupla com vista simples e parede dupla com vista dupla (elipse).
 - Fontes: raios X de 60 a 450 kV, Ir-192, Se-75, Co-60 e Yb-169. Receptores: filme C1 a C6, CR e DR.
 - 23 tipos de defeito e 3 artefatos de filme editáveis, 15 situações de campo e modo de treino com correção do laudo.
-- Seis processos de soldagem. O defeito que o processo escolhido não gera sai da radiografia, com o motivo (por exemplo, escória no TIG).
+- Seis processos de soldagem. O defeito que o processo escolhido não gera sai da radiografia, com o motivo (por exemplo, escória no TIG). O mesmo vale para o tipo de junta, a espessura e o receptor, e o defeito nunca fica fora do metal de solda.
 - IQI de fios (ISO e ASTM), de furos e de fio duplo. Verificação resumida por ASME V, ISO 17636-1 e ISO 17636-2.
 - Laudo resumido por ASME VIII UW-51, ASME B31.3 (cíclico severo), API 1104 e ISO 10675-1, com relatório para imprimir.
 - Carta de exposição e curva do receptor calculadas para a técnica atual, e régua sobre a imagem.

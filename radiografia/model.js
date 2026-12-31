@@ -29,9 +29,9 @@ RT.MATERIALS = {
 RT.SOURCES = {
   rx: { nome: 'Raios X (tubo)' },
   ir192: { nome: 'Irídio-192', meia: 73.8, kerma: 4.2, Ui: .17, foco: 2.5, w: [[20, 100], [20, 90]], lin: [[.206, .033], [.296, .29], [.308, .3], [.3165, .83], [.468, .48], [.589, .045], [.604, .08], [.612, .053]] },
-  se75: { nome: 'Selênio-75', meia: 119.8, kerma: 1.78, Ui: .16, foco: 2.5, w: [[10, 40], [14, 40]], lin: [[.097, .034], [.121, .17], [.136, .59], [.265, .59], [.28, .25], [.401, .115]] },
+  se75: { nome: 'Selênio-75', meia: 119.8, kerma: 1.78, Ui: .16, foco: 2.5, w: [[10, 40], [14, 40]], wAl: [[35, 120], null], lin: [[.097, .034], [.121, .17], [.136, .59], [.265, .59], [.28, .25], [.401, .115]] },
   co60: { nome: 'Cobalto-60', meia: 1925, kerma: 11.4, Ui: .35, foco: 3, w: [[40, 200], [60, 150]], lin: [[1.173, 1], [1.332, 1]] },
-  yb169: { nome: 'Itérbio-169', meia: 32, kerma: 1.1, Ui: .08, foco: 1, w: [[1, 15], [2, 12]], lin: [[.05, .5], [.063, .44], [.11, .175], [.131, .11], [.177, .22], [.198, .36], [.308, .1]] }
+  yb169: { nome: 'Itérbio-169', meia: 32, kerma: 1.1, Ui: .08, foco: 1, w: [[1, 15], [2, 12]], wAl: [[10, 70], [25, 55]], lin: [[.05, .5], [.063, .44], [.11, .175], [.131, .11], [.177, .22], [.198, .36], [.308, .1]] }
 };
 /* K = dose para densidade 2 acima da base (mGy); g = granularidade σD em D = 2; G2, G4 = gradientes em D = 2 e 4 (ficha do fabricante, revelação automática) */
 RT.FILMS = {
@@ -124,7 +124,7 @@ RT.build = function (cfg) {
   C.wCen = pathAt(C, cen.u, cen.v, true); C.wBase = pathAt(C, cen.u, cen.v, false);
   // tempo de exposição
   const r2 = (C.S[2] - zf) / 1000, tr = C.rad.prim(C.wCen) + C.rad.scat(C.wBase); C.rate = C.rad.K0 / (r2 * r2) * tr; C.backF = cfg.film.back ? .02 : .35;
-  C.alvo = C.dig ? cfg.src.alvoG / 25 : cfg.src.alvo; C.tAuto = RT.doseFor(C.alvo, C.filmT) / (C.rate * (1 + C.backF)); C.tempo = cfg.src.auto ? C.tAuto : cfg.src.tempo;
+  C.alvo = C.dig ? cfg.src.alvoG / 25 : cfg.src.alvo; C.tAuto = Math.min(1e6, RT.doseFor(C.alvo, C.filmT) / (C.rate * (1 + C.backF))); C.tempo = cfg.src.auto ? C.tAuto : cfg.src.tempo;
   C.dens = (wLoc, wSm, dist) => { const k = C.rad.K0 * C.tempo / (dist * dist / 1e6); return RT.density(k * (C.rad.prim(wLoc) + C.rad.scat(wSm) + C.backF * (C.rad.prim(wSm) + C.rad.scat(wSm))), C.filmT); };
   C.Dcen = C.dens(C.wCen, C.wBase, C.sfd);
   C.iqi = iqiParts(C);
@@ -141,21 +141,46 @@ RT.PROC = {
 };
 /* região soldada com TIG quando a raiz é TIG e o enchimento é eletrodo: últimos milímetros da raiz (no X, em volta do nariz) */
 RT.zonaTig = c => { const T = c.weld.T, h = Math.min(6, T * .4); return c.weld.type === 'X' ? [T / 2 - h / 2, T / 2 + h / 2] : [T - h, T]; };
-/* defeito que o processo não gera: devolve o motivo, ou null se ele pode existir */
+/* defeito que não pode existir nesta junta, processo ou receptor: devolve o motivo, ou null */
 RT.impede = function (c, d) {
-  const p = c.weld.proc, esc = /^escoria/.test(d.type);
+  const w = c.weld, p = w.proc, t = d.type, esc = /^escoria/.test(t), dig = c.film && c.film.det && c.film.det !== 'filme';
   if (esc && p === 'tig') return 'o TIG não usa fluxo e não forma escória';
-  if (d.type === 'tungstenio' && p !== 'tig' && p !== 'tiger') return 'só o TIG usa eletrodo de tungstênio';
-  if (d.type === 'respingo' && p === 'sub') return 'no arco submerso o arco fica coberto pelo fluxo';
-  if (p === 'tiger' && d.d != null && (esc || d.type === 'tungstenio')) { const [a, b] = RT.zonaTig(c), tig = d.d > a && d.d <= b + 50, z = RT.f1(a) + ' a ' + RT.f1(b) + ' mm';
+  if (t === 'tungstenio' && p !== 'tig' && p !== 'tiger') return 'só o TIG usa eletrodo de tungstênio';
+  if (t === 'respingo' && p === 'sub') return 'no arco submerso o arco fica coberto pelo fluxo';
+  if (w.type === 'X' && /^(concavidade|penetracao|perfuracao|lop-lado|cordao-oco)$/.test(t)) return 'a junta em X é soldada pelos dois lados e não tem raiz aparente';
+  if (t === 'lop-lado' && Math.abs(w.hilo) < .3) return 'só ocorre com desalinhamento (hi-lo) na junta';
+  if (/^(escoria-linhas|lof-entrepasses)$/.test(t) && w.T < 4) return 'precisa de mais de um passe, e esta espessura é soldada em passe único';
+  if (dig && /^art-(unha|gota)$/.test(t)) return 'é marca de filme, não existe em imagem digital';
+  if (dig && t === 'art-risco' && c.film.det === 'dda') return 'o painel digital não tem filme nem placa para riscar';
+  if (c.tec && c.tec.tipo === 'chapa' && w.len && (d.y >= w.len - 1 || d.y + d.comp <= 1)) return 'fica fora da peça, que tem ' + RT.f1(w.len, 0) + ' mm de cordão';
+  if (p === 'tiger' && d.d != null && (esc || t === 'tungstenio')) { const [a, b] = RT.zonaTig(c), tig = d.d > a && (w.type !== 'X' || d.d <= b), z = RT.f1(a) + ' a ' + RT.f1(b) + ' mm';
     if (esc && tig) return 'nesta profundidade o cordão é TIG (' + z + ') e não forma escória'; if (!esc && !tig) return 'o tungstênio só pode estar na parte soldada com TIG (' + z + ')'; }
   return null;
 };
-/* defeito possível, mas incomum no processo */
+/* defeito possível, mas incomum nesta combinação */
 RT.incomum = function (c, d) {
-  const p = c.weld.proc; if (/^escoria/.test(d.type) && p === 'mig') return 'incomum com arame sólido, que não tem fluxo. Pode ser óxido ou silicato preso entre passes';
-  if (d.type === 'cordao-oco' && p !== 'er') return 'típico da raiz com eletrodo revestido, incomum neste processo'; if (d.type === 'poro-vermic' && p === 'tig') return 'típica do arame tubular, incomum no TIG'; if (d.type === 'respingo' && p === 'tig') return 'incomum no TIG';
+  const p = c.weld.proc, t = d.type; if (/^escoria/.test(t) && p === 'mig') return 'incomum com arame sólido, que não tem fluxo. Pode ser óxido ou silicato preso entre passes';
+  if (t === 'cordao-oco' && (p !== 'er' || c.mat !== 'aco')) return 'típico da raiz com eletrodo celulósico em aço carbono, incomum nesta combinação';
+  if (t === 'respingo' && p === 'tig') return 'o TIG quase não gera respingo';
+  if (/^(rechupe|trinca-cratera)$/.test(t) && p === 'sub') return 'o arco submerso quase não para no meio da junta. A cratera costuma ficar no fim do cordão';
   return null;
+};
+/* processos que não se usam com o material: devolve o motivo, ou null */
+RT.semProc = (mat, p) => mat !== 'aluminio' ? null : p === 'tub' ? 'não há arame tubular com fluxo para alumínio' : p === 'sub' ? 'arco submerso não é usado comercialmente em alumínio' : null;
+/* mantém o defeito dentro do metal onde ele pode existir; devolve [defeito ajustado, notas] */
+RT.ajusta = function (c, d0) {
+  const d = Object.assign({}, d0), w = c.weld, T = w.T, W = RT.weldGeo(c), n = [], t = d.type, r1 = v => Math.round(v * 10) / 10; if (RT.DEF_TYPES[t].filme) return [d, n];
+  const max = (k, m, nome) => { if (d[k] == null) return; m = Math.max(0, m); if (Math.abs(d[k]) > m + .051) { d[k] = Math.sign(d[k]) * Math.max(k === 'x' ? 0 : .1, Math.floor(m * 10) / 10); n.push(nome + ' limitada a ' + RT.f1(Math.abs(d[k])) + ' mm'); } };
+  const len = c.tec.tipo === 'chapa' ? w.len : Math.PI * w.D; if (c.tec.tipo === 'chapa') { const a = Math.max(0, d.y), b = Math.min(len, d.y + d.comp); if (b - a < d.comp - .01) { d.y = a; d.comp = Math.max(1, b - a); n.push('comprimento cortado na borda da peça'); } } else max('comp', len, 'comprimento');
+  max('h', T * .9, 'altura'); max('alt', t === 'penetracao' ? 99 : T * .9, 'altura'); if (/^(poro|tungst|cordao)/.test(t)) max('dm', T * .6, 'medida'); if (/^(mordedura|concavidade|enchimento|rechupe|perfuracao)$/.test(t)) max('prof', T * (t === 'perfuracao' ? 1 : .6), 'profundidade');
+  if (d.z1 != null) { max('z1', T, 'profundidade'); max('z2', T, 'profundidade'); }
+  if (d.d != null) { const m = /^(escoria|trinca-long)/.test(t) ? d.h / 2 : /^(poro|tungst)/.test(t) ? d.dm / 2 : /^trinca/.test(t) ? 0 : .1, v = clamp(d.d, Math.min(m, T / 2), Math.max(T / 2, T - m)); if (Math.abs(v - d.d) > .051) { if (d.d > T || v < d.d) n.push('profundidade ajustada para ' + RT.f1(v) + ' mm'); d.d = v; } }
+  const hz = Math.max(1, W.half(clamp(d.d == null ? 0 : d.d, 0, T))), cp = Math.max(1, W.half(0));
+  if (t === 'trinca-long') max('x', hz + 3, 'posição X'); if (t === 'trinca-transv') { max('larg', 2 * (W.capHalf + 10), 'extensão'); max('x', hz, 'posição X'); }
+  if (/^(trinca-cratera|rechupe)$/.test(t)) { max('raio', cp * .9, 'medida'); max('dm', cp, 'medida'); max('x', cp * .5, 'posição X'); }
+  if (/^(poro|poro-alinhado|poro-vermic|tungstenio)$/.test(t)) { max('dm', 2 * hz, 'medida'); max('x', hz - d.dm / 2, 'posição X'); } if (t === 'poro-vermic') max('c', Math.max(1, 2.4 * hz), 'comprimento de cada'); if (t === 'poro-agrupado') { max('dm', 1.2 * hz, 'medida'); max('x', hz - d.dm / 2, 'posição X'); }
+  if (t === 'cordao-oco') max('dm', 2 * W.inHalf * .8, 'medida'); if (/^(escoria|lof-entrepasses)$/.test(t)) { max('larg', 2 * hz, 'largura'); max('x', hz - d.larg / 2, 'posição X'); } if (t === 'escoria-linhas') { max('larg', hz, 'largura'); max('sep', 2 * hz, 'distância entre linhas'); }
+  return [d, n];
 };
 RT.ativo = (c, d) => d.on && !RT.impede(c, d);
 /* relevo das faces externa (0) e interna (1) numa grade x-s: cordões paralelos, ondas em V, paradas de eletrodo e textura do metal de solda */
@@ -234,7 +259,7 @@ RT.DEF_TYPES = {
   'lof-bisel': { nome: 'Falta de fusão no bisel', cor: '#ffd23f', como: 'Linha escura reta, paralela ao cordão, com uma borda nítida. Some quando o feixe não está alinhado com o bisel.', p: [['lado', 'Lado', 'esq', 'sel', LADO], ['z1', 'Profundidade inicial', 6, 'mm', 0, 200, .5], ['z2', 'Profundidade final', 13, 'mm', 0, 200, .5], pA(.06)] },
   'lof-entrepasses': { nome: 'Falta de fusão entre passes', cor: '#f9c74f', como: 'Mancha muito tênue: o vazio é horizontal e quase não muda a espessura.', p: [pD(9), pX(0), ['larg', 'Largura', 5, 'mm', 1, 30, .5], pA(.2)] },
   'lop': { nome: 'Falta de penetração', cor: '#c77dff', como: 'Faixa escura reta no centro, com a largura da abertura de raiz e bordas paralelas.', p: [['alt', 'Altura sem fusão (0 = nariz)', 0, 'mm', 0, 60, .1]] },
-  'lop-lado': { nome: 'Falta de penetração por desalinhamento', cor: '#9d4edd', como: 'Linha escura reta só de um lado, na divisa entre a parte clara e a escura do hi-lo.', p: [['lado', 'Lado', 'dir', 'sel', LADO], ['alt', 'Altura sem fusão', 1.5, 'mm', .3, 20, .1], ['larg', 'Largura', .8, 'mm', .1, 4, .1]] },
+  'lop-lado': { nome: 'Falta de penetração por desalinhamento', cor: '#9d4edd', como: 'Linha escura reta só de um lado, na borda da raiz que ficou exposta pelo hi-lo.', p: [['alt', 'Altura sem fusão', 1.5, 'mm', .3, 20, .1], ['larg', 'Largura', .8, 'mm', .1, 4, .1]] },
   'cordao-oco': { nome: 'Cordão oco', cor: '#56cfe1', como: 'Faixa escura alongada e contínua no centro da raiz, com bordas lisas e arredondadas.', p: [['dm', 'Diâmetro', 1.4, 'mm', .3, 5, .1]] },
   'rechupe': { nome: 'Rechupe de cratera', cor: '#64dfdf', como: 'Ponto escuro no centro do cordão, no fim de um eletrodo, com borda difusa.', p: [['dm', 'Diâmetro', 2.2, 'mm', .5, 8, .1], ['prof', 'Profundidade', 2, 'mm', .3, 20, .1], pX(0)] },
   'poro': { nome: 'Poro isolado', cor: '#3fc1ff', como: 'Ponto escuro redondo, de contorno liso.', p: [['dm', 'Diâmetro', 1.8, 'mm', .2, 8, .1], pD(10), pX(0)] },
@@ -272,11 +297,12 @@ RT.solid = solid;
 const degrau = (C, x) => { const h = C.cfg.weld.hilo, t = clamp((x - C.W.g2 + .3) / 1.1, 0, 1); return h * t * t * (3 - 2 * t); }, raizH = (C, x, s) => Math.max(0, hAt(C, 1, x, s) - degrau(C, x));
 function defectParts(C) {
   const W = C.W, T = C.T, out = [], slag = RT_slag(C);
-  for (const d of C.cfg.defects) {
-    if (!RT.ativo(C.cfg, d)) continue; const r = RT.rng(d.seed || 7), P = [], F = []; const y1 = d.y, y2 = d.y + d.comp, ym = (y1 + y2) / 2, sd = d.lado === 'dir' ? 1 : -1, dd = z => clamp(z, .1, T - .1);
+  C.defs = C.cfg.defects.filter(d => RT.ativo(C.cfg, d)).map(d => RT.ajusta(C.cfg, d)[0]);
+  for (const d of C.defs) {
+    const r = RT.rng(d.seed || 7), P = [], F = []; const y1 = d.y, y2 = d.y + d.comp, ym = (y1 + y2) / 2, sd = d.type === 'lop-lado' ? (C.cfg.weld.hilo > 0 ? 1 : -1) : d.lado === 'dir' ? 1 : -1, hz = z => Math.max(1, W.half(clamp(z, 0, T))), X2 = C.cfg.weld.type === 'X', dd = z => clamp(z, .1, T - .1);
     const g = { def: d, solids: P, surf: null, film: null };
     switch (d.type) {
-      case 'trinca-raiz': case 'trinca-long': { const rz = d.type === 'trinca-raiz', xe = rz ? sd * Math.max(.5, W.inHalf - .3) : d.x, h = Math.min(d.h, T - .2), z = rz ? T - h / 2 : clamp(d.d, h / 2, T - h / 2), n = Math.max(2, Math.round(d.comp / 1.4)), L = d.comp / n, am = rz ? .45 : .95; let x = xe, dr = 0;
+      case 'trinca-raiz': case 'trinca-long': { const rz = d.type === 'trinca-raiz', xe = rz ? sd * (X2 ? W.g2 + .3 : Math.max(.5, W.inHalf - .3)) : d.x, h = Math.min(d.h, T - .2), z = rz ? (X2 ? T / 2 : T - h / 2) : clamp(d.d, h / 2, T - h / 2), n = Math.max(2, Math.round(d.comp / 1.4)), L = d.comp / n, am = rz ? .45 : .95; let x = xe, dr = 0;
         for (let i = 0; i < n; i++) { const e = Math.sin(Math.PI * (i + .5) / n) ** .4, a = dr; dr = clamp(dr * .5 + (r() - .5) * am, -.6, .6); const x2 = x + Math.tan(dr) * L * .8;
           P.push(solid(C, 'box', (x + x2) / 2, y1 + (i + .5) * L, z, [d.ab / 2 * (.5 + e * .6) * (.7 + r() * .6), Math.hypot(L, x2 - x) / 2, h / 2 * e], { incl: d.incl * DEG + (r() - .5) * .08, yaw: -Math.atan2(x2 - x, L) })); x = x2 + (xe - x2) * .08; } break; }
       case 'trinca-transv': { const h = Math.min(d.h, T - .2), z = clamp(d.d + h / 2, h / 2, T - h / 2), n = Math.max(2, Math.round(d.larg / 1.3)), L = d.larg / n; let s = ym;
@@ -287,7 +313,7 @@ function defectParts(C) {
         for (let j = 0; j < zz.length - 1; j++) { const a = zz[j], b = zz[j + 1], xa = W.half(a + 1e-6), xb = W.half(b - 1e-6), zc = (a + b) / 2, H = Math.hypot(xb - xa, b - a) / 2, inc = sd * Math.atan2(xa - xb, b - a);
           for (let i = 0; i < n; i++) P.push(solid(C, 'box', sd * (xa + xb) / 2, y1 + (i + .5) * L, zc, [d.ab / 2 * (.88 + .24 * r()), L / 2, H], { incl: inc, fac: -.95 })); } break; }
       case 'lof-entrepasses': { const n = Math.max(1, Math.round(d.comp / 3)), L = d.comp / n; for (let i = 0; i < n; i++) P.push(solid(C, 'box', d.x + (r() - .5) * .4, y1 + (i + .5) * L, dd(d.d), [d.larg / 2 * (.8 + .3 * r()), L / 2, d.ab / 2], { incl: (r() - .5) * .1 })); break; }
-      case 'lop': { const X2 = C.cfg.weld.type === 'X', h = d.alt > 0 ? Math.min(d.alt, T - .3) : Math.max(.3, W.landB - W.landA), wd = Math.max(.15, W.g2), n = Math.max(2, Math.round(d.comp / .6)), L = d.comp / n, q = d.seed % 89;
+      case 'lop': { const h = d.alt > 0 ? Math.min(d.alt, T - .3) : Math.max(.3, W.landB - W.landA), wd = Math.max(.15, W.g2), n = Math.max(2, Math.round(d.comp / .6)), L = d.comp / n, q = d.seed % 89;
         for (let i = 0; i < n; i++) { const s = (i + .5) * L, e = Math.min(1, Math.min(s, d.comp - s) / 2.2 + .12), hh = h / 2 * Math.sqrt(e) * (.88 + .12 * noise1(s / 3.3 + q)), a = wd * (.95 + .05 * noise1(s / 2.1 + q)); P.push(solid(C, 'box', .06 * wd * noise1(s / 5 + q * 2), y1 + s, X2 ? T / 2 : T - hh, [a, L / 2, hh])); }
         if (C.cfg.weld.type !== 'X') g.surf = { side: 1, x: W.inHalf + 1, y1, y2, f: (x, s) => -raizH(C, x, s) * clamp(Math.min(s - y1, y2 - s) / 2.5, 0, 1) * (.9 + .1 * noise1(s / 3 + d.seed % 31)) }; break; }
       case 'lop-lado': { const h = Math.min(d.alt, T - .3), n = Math.max(2, Math.round(d.comp / .6)), L = d.comp / n, q = d.seed % 89; for (let i = 0; i < n; i++) { const t = (i + .5) * L, e = Math.min(1, Math.min(t, d.comp - t) / 2 + .15), wd = d.larg * (.85 + .3 * noise1(t / 2.7 + q)), hh = h / 2 * e * (.9 + .15 * noise1(t / 4 + q)); P.push(solid(C, 'box', sd * (W.g2 + d.larg / 2 - wd / 2), y1 + t, T - hh, [wd / 2, L / 2, hh])); } break; }
@@ -295,9 +321,9 @@ function defectParts(C) {
       case 'rechupe': for (let i = 0; i < 3; i++) P.push(solid(C, 'ell', d.x + (r() - .5) * .2, ym + (r() - .5) * .3, d.prof * (.2 + .22 * i), [d.dm / 2 * (1 - i * .27), d.dm / 2 * (1 - i * .25), d.prof * .28])); break;
       case 'enchimento': { const h = W.capHalf; g.surf = { side: 0, x: h, y1, y2, f: (x, s) => { const e = clamp(Math.min(s - y1, y2 - s) / 5, 0, 1), q = 1 - (Math.abs(x) / h) ** 4; return q > 0 ? -(Math.max(0, hAt(C, 0, x, s)) + d.prof * q * (.85 + .2 * noise1(s / 5 + d.seed % 71))) * e : 0; } }; break; }
       case 'poro': P.push(solid(C, 'ell', d.x, ym, dd(d.d), [d.dm / 2, d.dm / 2, d.dm / 2])); break;
-      case 'poro-agrupado': for (let i = 0; i < d.n; i++) { let a, b, c; do { a = r() * 2 - 1; b = r() * 2 - 1; c = r() * 2 - 1; } while (a * a + b * b + c * c > 1); const q = d.dm / 2 * (.5 + r()); P.push(solid(C, 'ell', d.x + a * d.raio, ym + b * d.raio, dd(d.d + c * d.raio * .6), [q, q, q])); } break;
+      case 'poro-agrupado': for (let i = 0; i < d.n; i++) { let a, b, c; do { a = r() * 2 - 1; b = r() * 2 - 1; c = r() * 2 - 1; } while (a * a + b * b + c * c > 1); const q = d.dm / 2 * (.5 + r()); const z = clamp(d.d + c * d.raio * .6, Math.min(q, T / 2), Math.max(T / 2, T - q)), m = Math.max(0, hz(z) - q); P.push(solid(C, 'ell', clamp(d.x + a * d.raio, -m, m), ym + b * d.raio, z, [q, q, q])); } break;
       case 'poro-alinhado': for (let i = 0; i < d.n; i++) { const q = d.dm / 2 * (.6 + r() * .8); P.push(solid(C, 'ell', d.x + (r() - .5) * .6, y1 + d.comp * (i + .5 + (r() - .5) * .5) / d.n, dd(d.d), [q, q * (1 + r() * .4), q])); } break;
-      case 'poro-vermic': for (let i = 0; i < d.n; i++) { const sg = i % 2 ? 1 : -1, a = sg * (.7 + r() * .3), c = d.c * (.6 + r() * .6), s = y1 + d.comp * (i + .5) / d.n; P.push(solid(C, 'ell', d.x + sg * c * .4, s, dd(d.d), [d.dm / 2, c / 2, d.dm / 2], { yaw: -a })); } break;
+      case 'poro-vermic': for (let i = 0; i < d.n; i++) { const sg = i % 2 ? 1 : -1, a = sg * (.7 + r() * .3), c = d.c * (.6 + r() * .6), s = y1 + d.comp * (i + .5) / d.n; const m = Math.max(0, hz(d.d) - c * .3); P.push(solid(C, 'ell', clamp(d.x + sg * c * .4, -m, m), s, dd(d.d), [d.dm / 2, c / 2, d.dm / 2], { yaw: -a })); } break;
       case 'escoria': { const n = Math.max(4, Math.round(d.comp / 2.2)); for (let i = 0; i < n; i++) { const a = d.larg / 2 * (.35 + r() * .75); P.push(solid(C, 'ell', d.x + (r() - .5) * d.larg * .6, y1 + d.comp * (i + .5) / n, dd(d.d + (r() - .5) * .8), [a, d.comp / n * (.55 + r() * .4), d.h / 2 * (.4 + r() * .6)], { yaw: (r() - .5) * .7, fac: slag })); } break; }
       case 'escoria-linhas': for (const q of [-1, 1]) { let s = y1 + r() * 3; while (s < y2) { const c = 3 + r() * 7; P.push(solid(C, 'ell', q * d.sep / 2 + (r() - .5) * .5, s + c / 2, dd(d.d), [d.larg / 2 * (.6 + r() * .6), c / 2 * 1.15, d.h / 2 * (.6 + r() * .5)], { yaw: (r() - .5) * .06, fac: slag })); s += c * (.95 + r() * .25); } } break;
       case 'tungstenio': { const f = Math.min(14, C.rad.ratio(W_, 19.3, C.wBase) - 1); for (let i = 0; i < 3; i++) P.push(solid(C, 'box', d.x + (r() - .5) * d.dm * .4, ym + (r() - .5) * d.dm * .4, dd(d.d), [d.dm / 2 * (.4 + r() * .5), d.dm / 2 * (.4 + r() * .5), d.dm / 5], { yaw: r() * 3, incl: r(), fac: f })); break; }
@@ -332,11 +358,11 @@ RT.iqiReq = function (C) {
   const c = C.cfg, film = c.iqi.lado === 'filme', cl = c.crit.classe, tp = c.tec.tipo, tw = C.T + C.W.capH + C.W.inH, row = T276.find(r => tw <= r[0]), dbl = tp === 'pdvs' || tp === 'pdvd', w = dbl ? 2 * C.T : C.T;
   const asme = { fio: row[film ? 4 : 2], furo: row[film ? 3 : 1], esp: tw }, tab = !dbl ? (film ? null : cl === 'B' ? ISO_B : ISO_A) : film ? ISO_DL[cl] : tp === 'pdvd' ? ISO_DF[cl] : null;
   let iso = tab ? tab.find(r => w <= r[0])[1] : null, menos = 0;
-  if (iso && c.crit.acordo) { const r = ACORDO.find(r => r[0] === c.src.tipo && r[1] === cl && r[2] === (tp === 'pdvd' ? 1 : 0) && w > r[3] && w <= r[4]); if (r) { menos = r[5]; iso -= menos; } }
+  if (iso && c.crit.acordo && c.mat !== 'aluminio') { const r = ACORDO.find(r => r[0] === c.src.tipo && r[1] === cl && r[2] === (tp === 'pdvd' ? 1 : 0) && w > r[3] && w <= r[4]); if (r) { menos = r[5]; iso -= menos; } }
   return { asme, iso, w, menos };
 };
 /* IQI de fio duplo (ISO 19232-5): diâmetro = distância entre os dois fios de cada par */
-RT.DUPLEX = [null, .8, .63, .5, .4, .32, .25, .2, .16, .125, .1, .08, .063, .05];
+RT.DUPLEX = [null, .8, .63, .5, .4, .32, .25, .2, .16, .125, .1, .08, .063, .05, .04];
 RT.duplexReq = (w, cl) => (cl === 'B' ? [[1.5, 14], [4, 13], [8, 12], [12, 11], [40, 10], [120, 9], [200, 8], [1e9, 7]] : [[1, 13], [1.5, 12], [2, 11], [5, 10], [10, 9], [25, 8], [55, 7], [150, 6], [250, 5], [1e9, 4]]).find(r => w <= r[0])[1];
 /* borrão total no plano do objeto, em mm (o que o fio duplo mede) */
 RT.blur = C => Math.hypot(C.Uf, C.Ug) / (1 + C.bN / C.aN);
@@ -506,8 +532,9 @@ RT.check = function (C, film) {
   // energia e receptor
   if (rx) { const k = RT.kvMax(c.mat, w0), ex = c.mat === 'niquel' ? 60 : fe ? 50 : 30; add('Energia', c.src.kv <= k, 'Tensão máxima do tubo (' + isoN + ')', c.src.kv + ' kV', 'até ' + k + ' kV para ' + f1(w0) + ' mm' + (c.src.kv > k && c.src.kv <= k + ex ? '. Até ' + ex + ' kV a mais só com variação de espessura' : '')); }
   else if (fe) { const r = S.w[B ? 1 : 0].slice(), ac = c.crit.acordo && c.src.tipo === 'ir192'; if (ac) r[0] = 10; add('Energia', w0 >= r[0] && w0 <= r[1], 'Espessura para ' + S.nome + ' (' + isoN + ', classe ' + cl + ')', f1(w0) + ' mm', r[0] + ' a ' + r[1] + ' mm' + (ac ? ', por acordo' : '')); }
+  else { const r = S.wAl && S.wAl[B ? 1 : 0]; add('Energia', !!r && w0 >= r[0] && w0 <= r[1], 'Espessura de alumínio para ' + S.nome + ' (' + isoN + ', classe ' + cl + ')', f1(w0) + ' mm', r ? r[0] + ' a ' + r[1] + ' mm' : 'a norma não prevê esta fonte para alumínio nesta classe'); }
   if (!rx) { const p = c.src.transito / (C.tempo * 60) * 100; add('Energia', p <= 10, 'Tempo de ida e volta da fonte', f1(p, 0) + '% da exposição', 'máx. 10%'); }
-  if (!C.dig) { const n = +c.film.classe.slice(1), mx = B ? (rx && c.src.kv <= 250 ? 3 : 4) : 5; add('Filme', n <= mx, 'Classe do filme (ISO 17636-1, classe ' + cl + ')', c.film.classe, 'C' + mx + ' ou mais fino');
+  if (!C.dig) { const n = +c.film.classe.slice(1), mx = B ? (rx && c.src.kv <= (fe ? 250 : 150) ? 3 : 4) : 5; add('Filme', n <= mx, 'Classe do filme (ISO 17636-1, classe ' + cl + ')', c.film.classe, 'C' + mx + ' ou mais fino');
     add('Filme', C.Dcen >= dmin && C.Dcen <= 4, 'Densidade no centro do cordão (ASME V)', f1(C.Dcen, 2), f1(dmin) + ' a 4,0');
     add('Filme', C.Dlo >= isoD && C.Dhi <= 4, 'Densidade em toda a região (ISO, classe ' + cl + ')', f1(C.Dlo, 2) + ' a ' + f1(C.Dhi, 2), 'mín. ' + f1(isoD) + ', máx. pelo negatoscópio (usado 4,0)');
     const lo = (C.Dlo / C.Dcen - 1) * 100, hi = (C.Dhi / C.Dcen - 1) * 100; add('Filme', lo >= -15 && hi <= 30, 'Variação em relação ao IQI (ASME V)', f1(lo, 0) + '% a +' + f1(hi, 0) + '%', '−15% a +30%'); }
@@ -531,23 +558,31 @@ RT.nExp = function (C) { const c = C.cfg, u = c.crit.classe === 'B' ? C.useB : C
 /* ---------- laudo por critério de aceitação (resumo para estudo) ---------- */
 RT.CODES = { asme8: 'ASME VIII Div. 1, UW-51 (radiografia total)', b313: 'ASME B31.3, serviço cíclico severo', api: 'API 1104 (solda circunferencial)', isoB: 'ISO 10675-1 nível 1 (ISO 5817 B)', isoC: 'ISO 10675-1 nível 2 (ISO 5817 C)', isoD: 'ISO 10675-1 nível 3 (ISO 5817 D)' };
 const GRUPO = t => /^trinca/.test(t) ? 'trinca' : /^lof/.test(t) ? 'fusao' : t === 'lop' ? 'lop' : t === 'lop-lado' ? 'lopd' : /^escoria/.test(t) ? 'esc' : t === 'cordao-oco' ? 'oco' : t;
+/* critério usado fora do que ele cobre: devolve o aviso, ou null */
+RT.foraCodigo = function (c, code) {
+  const ch = c.tec.tipo === 'chapa'; if (code === 'api') return ch ? 'A API 1104 vale para solda de tubo, não para chapa.' : c.mat !== 'aco' ? 'A API 1104 vale para aço carbono e baixa liga.' : null;
+  if (/^iso/.test(code) && c.mat === 'aluminio') return 'A ISO 10675-1 cobre aço, níquel e titânio. Para alumínio, a norma é a ISO 10675-2.'; if (code === 'b313' && ch) return 'O ASME B31.3 é de tubulação, não de chapa.'; return null;
+};
 /* d = defeito, f = leitura dele no filme, L = todos os visíveis; devolve [aceito (true, false ou null), motivo] */
 RT.judge = function (C, d, f, L, code) {
-  const T = C.T, f1 = RT.f1, g = GRUPO(d.type), c = d.comp, mm = v => f1(v) + ' mm', lim = (v, m, n) => [v <= m + 1e-6, n + ' ' + mm(v) + ', limite ' + mm(m)], m2 = (a, b) => a[0] ? b : a;
+  const T = C.T, f1 = RT.f1, g = GRUPO(d.type), c = d.comp, mm = v => f1(v) + ' mm', lim = (v, m, n) => [v <= m + 1e-6, n + ' ' + mm(v) + ', limite ' + mm(m)], m2 = (a, b) => a[0] ? (b[0] && /soma/.test(b[1]) && / 0,0 mm/.test(b[1]) ? a : b) : a;
   // maior soma de comprimentos do mesmo grupo numa janela
-  const soma = (gs, win) => { const I = L.filter(e => gs.includes(GRUPO(e.type))).map(e => [e.y, e.y + e.comp]); let mx = 0; for (const [a] of I) { let s = 0; for (const [p, q] of I) s += Math.max(0, Math.min(q, a + win) - Math.max(p, a)); mx = Math.max(mx, s); } return mx; };
+  const soma = (gs, win) => { const I = L.filter(e => gs.includes(GRUPO(e.type))).map(e => [e.y, e.y + (GRUPO(e.type) === 'perfuracao' ? e.dm : e.comp), code === 'api' && e.type === 'escoria-linhas' && e.larg > .8 ? 2 : 1]); let mx = 0; for (const [a] of I) { let s = 0; for (const [p, q, k] of I) s += k * Math.max(0, Math.min(q, a + win) - Math.max(p, a)); mx = Math.max(mx, s); } return mx; };
+  // ASME: indicações alinhadas só somam quando há mais de uma e a distância entre elas é de até 6 vezes a maior
+  const alinhadas = () => { const I = L.filter(e => /^(esc|oco)$/.test(GRUPO(e.type))).sort((a, b) => a.y - b.y); let g = [], mx = 0; const fim = () => { if (g.length > 1 && g.some(e => e.id === d.id)) for (const a of g) mx = Math.max(mx, g.reduce((s, e) => s + Math.max(0, Math.min(e.y + e.comp, a.y + 12 * T) - Math.max(e.y, a.y)), 0)); g = []; };
+    for (const e of I) { const u = g[g.length - 1]; if (u && e.y - u.y - u.comp > 6 * Math.max(...g.map(q => q.comp), e.comp)) fim(); g.push(e); } fim(); return mx; };
   const dens = f.D0 + f.dD <= C.dens(C.wBase, C.wBase, C.sfd) + .02, rd = d.type === 'poro-agrupado' ? d.dm * 1.5 : d.type === 'poro-alinhado' ? d.dm * 1.4 : d.type === 'tungstenio' ? d.dm : d.dm;
   if (g === 'respingo') return [true, 'não é defeito interno. Remover e repetir se atrapalhar a leitura'];
-  if (g === 'penetracao') return [null, 'avaliar pela inspeção visual e dimensional'];
+  if (g === 'penetracao') { const n = ['isoB', 'isoC', 'isoD'].indexOf(code); return n < 0 ? [null, 'avaliar pela inspeção visual e dimensional'] : lim(d.alt, T <= 3 ? 1 + [.1, .3, .6][n] * d.larg : Math.min(1 + [.2, .6, 1][n] * d.larg, [3, 4, 5][n]), 'altura'); }
   if (code === 'asme8' || code === 'b313') {
     if (g === 'trinca') return [false, 'trinca: nenhuma é aceita']; if (g === 'fusao') return [false, 'falta de fusão: nenhuma é aceita']; if (/^lop/.test(g)) return [false, 'falta de penetração: nenhuma é aceita']; if (g === 'perfuracao') return [false, 'perfuração: reduz a espessura da junta'];
     if (g === 'concavidade') return dens ? [true, 'densidade não passa a do metal de base'] : [false, 'mais escura que o metal de base: espessura abaixo da nominal'];
     if (code === 'b313') {
       if (g === 'mordedura') return [false, 'mordedura: não é aceita']; if (g === 'enchimento') return [false, 'face abaixo do metal de base'];
-      if (g === 'esc' || g === 'oco' || d.type === 'poro-vermic') { const l = d.type === 'poro-vermic' ? d.c : d.type === 'escoria-linhas' ? Math.min(c, 10) : c, w = d.larg || d.dm; return m2(m2(lim(l, T / 3, 'comprimento'), lim(w, Math.min(2.5, T / 3), 'largura')), lim(soma(['esc', 'oco'], 12 * T), T, 'soma em 12T')); }
+      if (g === 'esc' || g === 'oco' || d.type === 'poro-vermic') { const l = d.type === 'poro-vermic' ? d.c : d.type === 'escoria-linhas' ? Math.min(c, 10) : c, w = d.larg || d.dm; return m2(m2(lim(l, T / 3, 'comprimento'), lim(w, Math.min(2.5, T / 3), 'largura')), lim(alinhadas(), T, 'soma das alinhadas em 12T')); }
     } else {
       if (g === 'mordedura' || g === 'enchimento') return lim(d.prof, Math.min(.8, T * .1), 'redução de espessura');
-      if (g === 'esc' || g === 'oco') { const m = T <= 19 ? 6.4 : T <= 57 ? T / 3 : 19; return m2(lim(c, m, 'comprimento'), lim(soma(['esc', 'oco'], 12 * T), T, 'soma em 12T')); }
+      if (g === 'esc' || g === 'oco') { const m = T <= 19 ? 6.4 : T <= 57 ? T / 3 : 19; return m2(lim(c, m, 'comprimento'), lim(alinhadas(), T, 'soma das alinhadas em 12T')); }
       if (d.type === 'poro-vermic') return lim(d.c, T <= 19 ? 6.4 : T <= 57 ? T / 3 : 19, 'comprimento');
     }
     if (d.type === 'poro-agrupado') return m2(lim(rd, Math.min(T / 4, 4), 'maior poro'), lim(2 * d.raio, Math.min(25, 2 * T), 'comprimento do grupo')); if (d.type === 'poro-alinhado') return m2(lim(rd, Math.min(T / 4, 4), 'maior poro'), lim(d.n * d.dm, T, 'soma dos diâmetros em 12T'));
@@ -557,24 +592,26 @@ RT.judge = function (C, d, f, L, code) {
     const W12 = 304.8, ag = (gs, l, a) => m2(lim(c, l, 'comprimento'), lim(soma(gs, W12), a, 'soma em 300 mm'));
     if (d.type === 'trinca-cratera') return lim(2 * d.raio, 4, 'comprimento'); if (g === 'trinca') return [false, 'trinca: só a de cratera até 4 mm é aceita'];
     if (g === 'lop') return ag(['lop'], 25.4, 25.4); if (g === 'lopd') return ag(['lopd'], 50.8, 76.2); if (d.type === 'lof-bisel') { const sup = Math.min(d.z1, d.z2) < .5 || Math.max(d.z1, d.z2) > T - .5; return sup ? ag(['fusao'], 25.4, 25.4) : ag(['fusao'], 50.8, 50.8); } if (g === 'fusao') return ag(['fusao'], 50.8, 50.8);
-    if (g === 'concavidade') return dens ? [true, 'densidade não passa a do metal de base'] : lim(d.prof, 0, 'mais escura que o metal de base. Tratar como perfuração, profundidade'); if (g === 'perfuracao') return m2(lim(d.dm, Math.min(6.4, T), 'diâmetro'), dens ? [true, 'densidade dentro da do metal de base'] : [d.dm <= 6.4 && d.dm <= T, 'diâmetro ' + mm(d.dm) + ', limite ' + mm(Math.min(6.4, T))]);
-    if (g === 'esc') { const lin = d.type === 'escoria-linhas' || c > 3 * d.larg; return lin ? m2(lim(d.larg, 1.6, 'largura'), ag(['esc'], 50.8, 50.8)) : m2(lim(d.larg, 3.2, 'largura'), lim(soma(['esc'], W12), 12.7, 'soma em 300 mm')); }
-    if (g === 'tungstenio') return lim(d.dm, 3.2, 'largura'); if (g === 'oco') return ag(['oco'], 12.7, 50.8); if (g === 'mordedura') return lim(soma(['mordedura'], W12), Math.min(50.8, C.len / 6), 'soma em 300 mm'); if (g === 'enchimento') return [false, 'acabamento abaixo do metal de base'];
-    if (d.type === 'poro-agrupado') return m2(lim(2 * d.raio, 12.7, 'diâmetro do grupo'), lim(rd, 1.6, 'maior poro')); return lim(d.type === 'poro-vermic' ? d.dm : rd, Math.min(3.2, T / 4), 'diâmetro');
+    if (g === 'concavidade') return dens ? [true, 'densidade não passa a do metal de base'] : lim(d.prof, 0, 'mais escura que o metal de base. Tratar como perfuração, profundidade'); if (g === 'perfuracao') return d.dm > T + 1e-6 ? lim(d.dm, T, 'diâmetro') : dens ? [true, 'densidade não passa a do metal de base'] : m2(lim(d.dm, 6.4, 'diâmetro'), lim(soma(['perfuracao'], W12), 12.7, 'soma em 300 mm'));
+    if (g === 'esc') { const lin = d.type === 'escoria-linhas' || c > 3 * d.larg; if (C.pipe && C.cfg.weld.D < 60.3) return lin ? m2(lim(d.larg, 1.6, 'largura'), lim(c, 3 * T, 'comprimento')) : d.larg > T / 2 ? lim(soma(['esc'], W12), 2 * T, 'soma em 300 mm') : [true, 'largura até metade da espessura']; return lin ? m2(lim(d.larg, 1.6, 'largura'), ag(['esc'], 50.8, 50.8)) : m2(lim(d.larg, 3.2, 'largura'), lim(soma(['esc'], W12), 12.7, 'soma em 300 mm')); }
+    if (g === 'tungstenio') return lim(d.dm, 3.2, 'largura'); if (g === 'oco') { const v = c > 6.4 && L.find(e => e.id !== d.id && e.type === d.type && e.comp > 6.4 && Math.max(e.y - d.y - c, d.y - e.y - e.comp) < 50.8); return v ? [false, 'outro cordão oco com mais de 6,4 mm a menos de 50 mm'] : ag(['oco'], 12.7, 50.8); } if (g === 'mordedura') return lim(soma(['mordedura'], W12), Math.min(50.8, C.len / 6), 'soma em 300 mm'); if (g === 'enchimento') return [false, 'acabamento abaixo do metal de base'];
+    if (d.type === 'poro-agrupado' && d.d - d.raio * .6 < 3) return m2(lim(2 * d.raio, 12.7, 'grupo no passe de acabamento: diâmetro'), lim(rd, 1.6, 'maior poro')); return lim(d.type === 'poro-vermic' ? d.dm : rd, Math.min(3.2, T / 4), 'diâmetro');
   }
   const n = code === 'isoB' ? 0 : code === 'isoC' ? 1 : 2, k = [.2, .3, .4][n], s1 = (mx) => Math.min(k * T, mx), S = Math.min(T, [25, 50, 75][n]), nx = ['não aceita', 'não aceita', 'aceita até o limite'][n];
   if (g === 'trinca') return [false, 'trinca: nenhuma é aceita']; if (g === 'perfuracao') return [false, 'perfuração: não é aceita'];
-  if (g === 'fusao') return n === 0 ? [false, 'falta de fusão: ' + nx + ' neste nível'] : n === 1 ? [soma(['fusao'], 100) <= 25 && d.type !== 'lof-bisel', 'só intermitente e sem chegar à superfície, soma até 25 mm em 100 mm'] : lim(soma(['fusao'], 100), 25, 'soma em 100 mm');
+  if (g === 'fusao') { const sup = d.type === 'lof-bisel' && (Math.min(d.z1, d.z2) < .5 || Math.max(d.z1, d.z2) > T - .5); return n < 2 ? [false, 'falta de fusão: não aceita neste nível'] : sup ? [false, 'falta de fusão que chega à superfície'] : m2(lim(c, Math.min(.4 * T, 4), 'comprimento'), lim(soma(['fusao'], 100), 25, 'soma em 100 mm')); }
   if (/^lop/.test(g)) return n < 2 ? [false, 'falta de penetração: ' + nx + ' neste nível'] : lim(soma(['lop', 'lopd'], 100), 25, 'soma em 100 mm');
-  if (g === 'mordedura') return lim(d.prof, Math.min([.05, .1, .2][n] * T, [.5, .5, 1][n]), 'profundidade'); if (g === 'concavidade') return lim(d.prof, Math.min([.05, .1, .2][n] * T, [.5, 1, 2][n]), 'profundidade'); if (g === 'enchimento') return lim(d.prof, Math.min([.05, .1, .25][n] * T, [.5, 1, 2][n]), 'profundidade');
+  if (/^(mordedura|concavidade|enchimento)$/.test(g)) { // superfície: limites mudam em 3 mm de espessura (ISO 5817)
+    const fino = T <= 3, raiz = g === 'concavidade' || d.face === 'int', k = g === 'enchimento' ? [.05, .1, .25] : [.05, .1, .2]; if (fino && n === 0) return [false, 'não aceita em espessura até 3 mm neste nível'];
+    const h = fino ? (n === 2 ? (raiz ? .2 + .1 * T : k[2] * T) : .1 * T) : Math.min(k[n] * T, (g === 'mordedura' && !raiz ? [.5, .5, 1] : [.5, 1, 2])[n]), p = lim(d.prof, h, 'profundidade'); return (g === 'mordedura' && !raiz && !fino) || (fino && n === 2 && raiz) ? p : m2(p, lim(c, 25, 'comprimento')); }
   if (g === 'esc' || g === 'oco') return m2(lim(d.larg || d.dm, s1([2, 3, 4][n]), 'largura'), lim(soma(['esc', 'oco'], 100), S, 'soma em 100 mm')); if (d.type === 'poro-vermic') return m2(lim(d.dm, s1([2, 3, 4][n]), 'largura'), lim(d.c, S, 'comprimento'));
-  if (g === 'tungstenio') return lim(d.dm, s1([2, 3, 4][n]), 'tamanho'); if (g === 'rechupe') return n === 0 ? [false, 'rechupe de cratera: não é aceito neste nível'] : lim(d.prof, Math.min([0, .1, .2][n] * T, [0, 1, 2][n]), 'profundidade');
+  if (g === 'tungstenio') return lim(d.dm, s1([2, 3, 4][n]), 'tamanho'); if (g === 'rechupe') return n < 2 ? [false, 'rechupe de cratera: não é aceito neste nível'] : lim(Math.max(d.prof, d.dm), Math.min(.2 * T, 2), 'profundidade e comprimento');
   if (d.type === 'poro-agrupado') return m2(lim(rd, s1([3, 4, 5][n]), 'maior poro'), lim(2 * d.raio, Math.min(2 * C.W.capHalf * [.5, 1, 1][n], [15, 20, 25][n]), 'diâmetro do grupo')); if (d.type === 'poro-alinhado') return m2(lim(rd, s1([2, 3, 4][n]), 'maior poro'), lim(c, S, 'comprimento'));
   return lim(rd, s1([3, 4, 5][n]), 'diâmetro');
 };
 /* laudo da junta: só entra o que o filme mostra */
 RT.laudo = function (C, film, code) {
-  const V = C.cfg.defects.filter(d => { const f = film.defs.find(x => x.id === d.id); return RT.ativo(C.cfg, d) && f && !f.fora && f.nivel >= 2 && !RT.DEF_TYPES[d.type].filme; }), it = V.map(d => { const [ok, mot] = RT.judge(C, d, film.defs.find(x => x.id === d.id), V, code); return { d, ok, mot }; });
+  const V = C.defs.filter(d => { const f = film.defs.find(x => x.id === d.id); return f && !f.fora && f.nivel >= 2 && !RT.DEF_TYPES[d.type].filme; }), it = V.map(d => { const [ok, mot] = RT.judge(C, d, film.defs.find(x => x.id === d.id), V, code); return { d, ok, mot }; });
   return { it, ok: !it.some(i => i.ok === false) };
 };
 RT._t = { patch, trace, R };
