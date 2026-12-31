@@ -15,11 +15,14 @@ function scenario(id) {
   st.law = -1; if (scene) scene.resetCam(); renderSetup(); rebuild(true);
 }
 function loadCfg(c, note) {
-  cfg = c; c.probe = Object.assign({ dual: false, sep: 12, cross: 25, ny: 1, steer: 0 }, c.probe); if (c.mat.bend == null) c.mat.bend = 1; $('scenNote').textContent = note || ''; st.law = -1; if (scene) scene.resetCam(); renderSetup(); rebuild(true);
+  cfg = c; c.probe = Object.assign({ dual: false, sep: 12, cross: 25, ny: 1, steer: 0 }, c.probe); if (c.mat.bend == null) c.mat.bend = 1; if (!PA.PROC[c.weld.proc]) c.weld.proc = 'er'; $('scenNote').textContent = note || ''; st.law = -1; if (scene) scene.resetCam(); renderSetup(); rebuild(true);
 }
 let idxT = 0;
 function shiftIndex(ni, quiet) {
-  ni = Math.max(0, Math.min(200, ni)); if (!C) return; const dx = -C.L.dir * (ni - cfg.scan.index); if (Math.abs(dx) < 1e-9) return;
+  ni = Math.max(0, Math.min(200, ni)); if (!C) return;
+  // a frente da cunha encosta no reforço: o cabeçote não chega mais perto do eixo que isso
+  if (!quiet && cfg.weld.type !== 'none') ni = Math.max(ni, Math.min(cfg.scan.index, Math.ceil((C.W.capHalf + 1) * 2) / 2));
+  const dx = -C.L.dir * (ni - cfg.scan.index); if (Math.abs(dx) < 1e-9) return;
   cfg.scan.index = ni; C.L.xf += dx; C.L.list.forEach(L => { L.xe += dx; L.xc += dx; });
   const el0 = C.L.el; C.L.el = k => { const q = el0(k); return Object.assign({}, q, { x: q.x + dx }); };
   C.id = ++buildId; if (quiet) return; refresh();
@@ -30,7 +33,7 @@ function setSkew(v) { cfg.scan.skew = Math.max(-20, Math.min(20, v)); if (!C) re
 /* ---------- formulários ---------- */
 const MATOPT = Object.entries(PA.MATERIALS).map(([k, v]) => [k, v.nome]).concat([['custom', 'Personalizado']]);
 const F = {
-  solda: [['weld.type', 'Tipo de junta', 'sel', [['V', 'V simples'], ['X', 'X (duplo V)'], ['none', 'Sem solda (bloco)']]], ['weld.T', 'Espessura', 'mm', 4, 80, .5],
+  solda: [['weld.proc', 'Processo de soldagem', 'sel', Object.entries(PA.PROC)], ['weld.type', 'Tipo de junta', 'sel', [['V', 'V simples'], ['X', 'X (duplo V)'], ['none', 'Sem solda (bloco)']]], ['weld.T', 'Espessura', 'mm', 4, 80, .5],
     ['weld.bevel', 'Ângulo do bisel (cada lado)', '°', 5, 45, .5], ['weld.rootFace', 'Nariz', 'mm', 0, 6, .1], ['weld.gap', 'Abertura de raiz', 'mm', 0, 6, .1],
     ['weld.xMid', 'Posição do nariz (fração de T)', '', .2, .8, .05, c => c.weld.type === 'X'], ['weld.capOver', 'Sobreposição do reforço por lado', 'mm', 0, 5, .1], ['weld.capH', 'Altura do reforço', 'mm', 0, 5, .1],
     ['weld.rootOver', 'Largura extra da raiz por lado', 'mm', 0, 4, .1, c => c.weld.type === 'V'], ['weld.rootH', 'Altura da penetração', 'mm', 0, 4, .1, c => c.weld.type === 'V'],
@@ -105,19 +108,20 @@ function defectsUI() {
   const types = Object.entries(PA.DEF_TYPES);
   const hide = st.train && !st.reveal;
   const items = cfg.defects.map((d, i) => {
-    const t = PA.DEF_TYPES[d.type], name = hide ? 'Indicação ' + (i + 1) : t.nome;
+    const t = PA.DEF_TYPES[d.type], name = hide ? 'Indicação ' + (i + 1) : t.nome, chk = PA.checkDef(cfg, PA.weld(cfg.weld), d);
+    const aviso = hide ? '' : chk.off ? `<p class="note warn">Fora da simulação: ${esc(chk.off)}.</p>` : (chk.notas.length ? `<p class="note warn">Ajustado: ${esc(chk.notas.join('; '))}.</p>` : '') + (chk.aviso ? `<p class="note">Atenção: ${esc(chk.aviso)}.</p>` : '');
     const fields = t.p.map(q => { const id = `e_${d.id}_${q[0]}`;
       if (q[3] === 'sel') return `<label class="fld" for="${id}"><span>${esc(q[1])}</span><select id="${id}" data-d="${d.id}" data-k="${q[0]}">${q[4].map(o => `<option value="${o[0]}"${d[q[0]] === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
       return `<label class="fld" for="${id}"><span>${esc(q[1])}</span><span class="num"><input type="number" id="${id}" data-d="${d.id}" data-k="${q[0]}" value="${d[q[0]]}" min="${q[4]}" max="${q[5]}" step="${q[6]}">${q[3] ? `<i>${q[3]}</i>` : ''}</span></label>`; }).join('');
     return `<li><div class="dh"><input type="checkbox" data-on="${d.id}" ${d.on ? 'checked' : ''} aria-label="Ativar ${esc(name)}"><i style="background:${hide ? '#59616b' : t.cor}"></i><b>${esc(name)}</b><span>Y ${f1(d.y)} a ${f1(d.y + d.comp)}</span>
-      <button data-go="${d.id}">Ir</button></div>${hide ? '' : `<details><summary>Editar</summary><div class="fields">
+      <button data-go="${d.id}">Ir</button></div>${aviso}${hide ? '' : `<details><summary>Editar</summary><div class="fields">
       <label class="fld" for="e_${d.id}_y"><span>Início em Y</span><span class="num"><input type="number" id="e_${d.id}_y" data-d="${d.id}" data-k="y" value="${d.y}" min="0" max="${cfg.weld.len}" step="1"><i>mm</i></span></label>
       <label class="fld" for="e_${d.id}_comp"><span>Comprimento</span><span class="num"><input type="number" id="e_${d.id}_comp" data-d="${d.id}" data-k="comp" value="${d.comp}" min="1" max="${cfg.weld.len}" step="1"><i>mm</i></span></label>
       ${fields}</div><button class="ghost" data-del="${d.id}">Remover defeito</button></details>`}</li>`;
   }).join('');
   return `<div class="trainrow"><label class="fld chk"><input type="checkbox" id="trainChk" ${st.train ? 'checked' : ''}><span>Modo treino: esconder defeitos</span></label>${st.train ? `<button class="ghost" id="reveal">${st.reveal ? 'Esconder' : 'Revelar'}</button>` : ''}</div>
     <ul class="defs">${items || '<li class="note">Nenhum defeito. Adicione abaixo.</li>'}</ul>
-    <div class="add"><select id="newType" aria-label="Tipo de defeito">${types.map(([k, t]) => `<option value="${k}">${t.nome}</option>`).join('')}</select><button id="addDef">Adicionar em Y ${Math.round(st.yp)}</button></div>`;
+    <div class="add"><select id="newType" aria-label="Tipo de defeito">${types.map(([k, t]) => { const o = PA.checkDef(cfg, PA.weld(cfg.weld), PA.newDefect(k, 0, 1)).off; const why = !o ? '' : cfg.weld.type === 'none' ? ' (não existe sem solda)' : ' (não ocorre neste processo)'; return `<option value="${k}"${o ? ' disabled' : ''}>${t.nome}${why}</option>`; }).join('')}</select><button id="addDef">Adicionar em Y ${Math.round(st.yp)}</button></div>`;
 }
 
 /* ---------- eventos do formulário ---------- */
@@ -149,7 +153,7 @@ $('form').addEventListener('click', e => {
   if (t.dataset.go) { const d = cfg.defects.find(x => x.id === t.dataset.go); stop(); setY(d.y + d.comp / 2); }
   if (t.dataset.del) { cfg.defects = cfg.defects.filter(x => x.id !== t.dataset.del); renderSetup(); rebuild(); }
   if (t.id === 'addDef') { const ty = $('newType').value, d = PA.newDefect(ty, Math.max(0, Math.round(st.yp) - 10), ty === 'poro' ? 2 : ty === 'trinca-transversal' ? 2 : 20);
-    if (ty === 'sdh') d.comp = 30; cfg.defects.push(d); renderSetup(); rebuild(); }
+    if (ty === 'sdh') d.comp = 30; const k = PA.checkDef(cfg, PA.weld(cfg.weld), d); if (k.off) return; Object.assign(d, k.d); cfg.defects.push(d); renderSetup(); rebuild(); }
   if (t.id === 'reveal') { st.reveal = !st.reveal; renderSetup(); refresh(); }
 });
 $('scen').innerHTML = PA.SCENARIOS.map(s => `<option value="${s.id}">${esc(s.nome)}</option>`).join('');
@@ -192,7 +196,11 @@ function rebuild(first) {
   } else st.law = 0;
   $('law').max = Math.max(0, list.length - 1); $('law').value = st.law;
   $('yp').max = cfg.weld.len; $('gain').value = cfg.disp.dGain;
-  $('warn').innerHTML = C.L.warn.map(w => `<li>${esc(w)}</li>`).join('');
+  if (st.yp > cfg.weld.len) { st.yp = cfg.weld.len; $('yp').value = st.yp; }
+  const hideN = st.train && !st.reveal, dw = [];
+  cfg.defects.forEach((d, i) => { if (!d.on) return; const k = PA.checkDef(cfg, C.W, d), nm = hideN ? 'Indicação ' + (i + 1) : PA.DEF_TYPES[d.type].nome;
+    if (k.off) dw.push(nm + ' fora da simulação: ' + (hideN ? 'não pode existir nesta junta ou processo' : k.off) + '.'); else if (k.notas.length) dw.push(nm + ': ' + (hideN ? 'ajustada para caber na junta' : k.notas.join('; ')) + '.'); else if (k.aviso && !hideN) dw.push(nm + ': ' + k.aviso + '.'); });
+  $('warn').innerHTML = C.warn.concat(dw).map(w => `<li>${esc(w)}</li>`).join('');
   if (scene) scene.setup(C);
   V = null; if (vtok) vtok.cancel = true;
   $('volState').textContent = 'calculando…';

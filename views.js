@@ -342,7 +342,7 @@ function axisY(ctx, W, H, m, Yp, lenY, dpr) {
   for (let y = 0; y <= lenY + 1e-6; y += step) txt(ctx, String(y), Math.min(Yp(y), W - m.r - 10 * dpr), H - 5 * dpr, '#9aa3ad', 'center', 'alphabetic', 11, dpr);
 }
 function overlayY(ctx, C, st, m, H, Yp, dpr) {
-  if (!st.train && st.showDef) C.cfg.defects.forEach(d => { if (!d.on) return; ctx.fillStyle = PA.DEF_TYPES[d.type].cor; ctx.fillRect(Yp(d.y), m.t, Math.max(2 * dpr, Yp(d.y + d.comp) - Yp(d.y)), 3 * dpr); });
+  if (!st.train && st.showDef) C.cfg.defects.forEach(d => { if (!d.on || PA.checkDef(C.cfg, C.W, d).off) return; ctx.fillStyle = PA.DEF_TYPES[d.type].cor; ctx.fillRect(Yp(d.y), m.t, Math.max(2 * dpr, Yp(d.y + d.comp) - Yp(d.y)), 3 * dpr); });
   if (st.y1 != null) { ctx.strokeStyle = '#7ad3ff'; ctx.lineWidth = 1.3 * dpr; ctx.beginPath(); ctx.moveTo(Yp(st.y1), m.t); ctx.lineTo(Yp(st.y1), H - m.b); ctx.stroke(); }
   if (st.y2 != null) { ctx.strokeStyle = '#7ad3ff'; ctx.setLineDash([4 * dpr, 3 * dpr]); ctx.beginPath(); ctx.moveTo(Yp(st.y2), m.t); ctx.lineTo(Yp(st.y2), H - m.b); ctx.stroke(); ctx.setLineDash([]); }
   ctx.strokeStyle = '#ff6a3d'; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(Yp(st.yp), m.t); ctx.lineTo(Yp(st.yp), H - m.b); ctx.stroke();
