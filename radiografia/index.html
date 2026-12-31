@@ -149,7 +149,7 @@ header.top p a{color:var(--cy)}
 <main class="app">
   <aside class="card" id="setup" aria-label="Configuração"><div id="tabs" role="tablist"></div><div id="form"></div></aside>
   <section class="card" id="film" aria-label="Radiografia">
-    <h2><b>Radiografia no negatoscópio</b><span id="calc"></span></h2>
+    <h2><b id="filmT">Radiografia no negatoscópio</b><span id="calc"></span></h2>
     <div class="tools">
       <label>Brilho <input type="range" id="bri" min="-1.5" max="1.5" step="0.05" value="0"></label>
       <label>Contraste <input type="range" id="con" min="0.4" max="4" step="0.05" value="1"></label>
@@ -167,7 +167,7 @@ header.top p a{color:var(--cy)}
     </div>
   </section>
   <section class="card" id="bar" aria-label="Posição e exposição">
-    <div class="ctl"><label for="pos">Posição do filme ao longo do cordão <output id="posO"></output></label><input type="range" id="pos" min="0" max="300" step="1"></div>
+    <div class="ctl"><label for="pos"><span id="posL">Posição do filme ao longo do cordão</span> <output id="posO"></output></label><input type="range" id="pos" min="0" max="300" step="1"></div>
     <div class="ctl"><label for="sx">Deslocamento da fonte em X <output id="sxO"></output></label><input type="range" id="sx" min="-400" max="400" step="1"></div>
     <div class="ctl"><label for="sfd">Distância fonte-filme <output id="sfdO"></output></label><input type="range" id="sfd" min="100" max="1500" step="5"></div>
     <div id="read"></div>
@@ -175,8 +175,8 @@ header.top p a{color:var(--cy)}
   <section class="card" id="v3d" aria-label="Vista 3D"><div id="v3dhost"></div>
     <div class="ov"><span style="display:flex;flex-wrap:wrap;gap:6px"><span class="seg" id="cam3d"><button data-c="peca" aria-pressed="true">Peça</button><button data-c="tudo" aria-pressed="false">Conjunto</button></span><span class="seg" id="mode3d"><button data-m="raiox" aria-pressed="true">Transparente</button><button data-m="corte" aria-pressed="false">Corte</button></span><button class="btn" id="recenter" style="min-height:32px;padding:4px 10px">Recentrar</button></span></div>
   </section>
-  <section class="card" id="cut"><h2>Corte e perfil de densidade <span id="cutT"></span></h2><div class="fig"><canvas id="cutcv"></canvas></div><p class="note">Clique na radiografia para escolher a posição do corte. Com filme, a faixa verde é a densidade aceita pelo ASME V.</p></section>
-  <section class="card" id="res"><h2>O que o filme mostra <span>contraste contra o ruído</span></h2><ul class="rows" id="resL"></ul></section>
+  <section class="card" id="cut"><h2><b id="cutH" style="font-weight:600">Corte e perfil de densidade</b> <span id="cutT"></span></h2><div class="fig"><canvas id="cutcv"></canvas></div><p class="note">Clique na radiografia para escolher a posição do corte. Com filme, a faixa verde é a densidade aceita pelo ASME V.</p></section>
+  <section class="card" id="res"><h2 id="resT">O que o filme mostra <span>contraste contra o ruído</span></h2><ul class="rows" id="resL"></ul></section>
   <section class="card" id="chk"><h2>Verificação da técnica <span id="chkN"></span></h2><ul class="rows" id="chkL"></ul><p class="note">Critérios resumidos do ASME V Artigo 2, da ISO 17636 e da ISO 19232, para estudo. Confira sempre a edição da norma e o procedimento aplicável.</p></section>
   <section class="card" id="laudo"><h2>Laudo do trecho <button class="btn" id="relB">Imprimir relatório</button></h2><select id="code" aria-label="Critério de aceitação"></select><p class="verd" id="laudoV"></p><ul class="rows" id="laudoL"></ul><p class="note" id="laudoN"></p></section>
   <section class="card" id="carta"><h2>Cartas <span class="seg" id="cartaM"><button data-c="exp" aria-pressed="true">Exposição</button><button data-c="curva" aria-pressed="false">Curva do receptor</button></span></h2><div class="fig"><canvas id="cartacv" aria-label="Carta de exposição"></canvas></div><p class="note" id="cartaN"></p><details id="cartaD"><summary>Ver em tabela</summary><div class="scroll" id="cartaT"></div></details></section>
