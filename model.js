@@ -38,6 +38,56 @@ PA.DEF_TYPES = {
   'mordedura': { nome: 'Mordedura', cor: '#ff9f1c', p: [['lado', 'Lado', 'dir', 'sel', LADO], ['prof', 'Profundidade', .8, 'mm', .1, 3, .1], ['az', 'Desvio em planta (orientação)', 0, '°', -45, 45, 1]] },
   'sdh': { nome: 'Furo lateral (SDH)', cor: '#ced4da', p: [['d', 'Diâmetro', 2, 'mm', .5, 6, .1], ['x', 'Posição X', 0, 'mm', -60, 60, .5], ['z', 'Profundidade', 10, 'mm', 1, 80, .5]] }
 };
+/* processos de soldagem (mesma tabela do simulador de radiografia) */
+PA.PROC = { er: 'Eletrodo revestido', tiger: 'TIG na raiz e eletrodo revestido', tig: 'TIG', mig: 'MIG/MAG, arame sólido', tub: 'Arame tubular com fluxo', sub: 'Arco submerso' };
+/* faixa de profundidade soldada com TIG quando a raiz é TIG e o enchimento é eletrodo (no X, em volta do nariz) */
+PA.zonaTig = w => { const T = w.T, h = Math.min(6, T * .4); return w.type === 'X' ? [T / 2 - h / 2, T / 2 + h / 2] : [T - h, T]; };
+const r1 = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+/* Coerência do defeito com a junta, o processo, a espessura e o comprimento.
+   Devolve { off: motivo se o defeito não pode existir aqui, notas: ajustes feitos, aviso: incomum, d: cópia ajustada }. */
+PA.checkDef = function (cfg, W, d0) {
+  const w = cfg.weld, T = w.T, p = w.proc || 'er', d = Object.assign({}, d0), notas = [], hz = w.haz || 0;
+  const res = { off: null, notas, aviso: null, d };
+  const cl = (k, a, b, why) => { if (d[k] == null || !isFinite(d[k])) return; const v = Math.min(Math.max(d[k], a), b); if (Math.abs(v - d[k]) > .049) { notas.push(why.replace('#', r1(v))); d[k] = v; } };
+  if (w.type === 'none' && d.type !== 'sdh') { res.off = 'bloco sem solda: aqui só existem furos de referência (SDH)'; return res; }
+  if (d.y >= w.len) { res.off = 'começa depois do fim do cordão (' + r1(w.len) + ' mm)'; return res; }
+  if (d.y + d.comp > w.len) { d.comp = w.len - d.y; notas.push('comprimento cortado no fim do cordão: ' + r1(d.comp) + ' mm'); }
+  const hw = z => w.type === 'none' ? 0 : W.half(Math.min(T, Math.max(0, z)));
+  if (d.type === 'escoria') {
+    if (p === 'tig') { res.off = 'o TIG não usa fluxo e não forma escória'; return res; }
+    if (p === 'mig') res.aviso = 'incomum com arame sólido, que não tem fluxo (pode ser óxido ou silicato preso entre passes)';
+    if (/aluminio/.test(cfg.mat.preset) && p !== 'tub') res.aviso = 'alumínio é soldado com TIG ou MIG, sem escória; no alumínio isso seria inclusão de óxido';
+  }
+  switch (d.type) {
+    case 'poro': cl('d', .2, Math.max(.2, T * .4), 'diâmetro limitado a # mm pela espessura'); cl('z', d.d / 2 + .2, T - d.d / 2 - .2, 'profundidade limitada a # mm (o poro tem de caber na espessura)');
+      cl('x', -Math.max(0, hw(d.z) - d.d / 2), Math.max(0, hw(d.z) - d.d / 2), 'X limitado a # mm: poro só existe no metal de solda'); break;
+    case 'poro-agrupado': cl('z', .5, T - .5, 'profundidade limitada a # mm'); cl('raio', .5, Math.max(.5, Math.min(T * .35, hw(d.z))), 'raio do grupo limitado a # mm pela largura da solda');
+      cl('x', -Math.max(0, hw(d.z) - d.raio), Math.max(0, hw(d.z) - d.raio), 'centro X limitado a # mm: os poros ficam no metal de solda'); break;
+    case 'escoria': cl('h', .3, Math.max(.3, T * .3), 'altura limitada a # mm'); cl('z', d.h / 2 + .3, T - d.h / 2 - .3, 'profundidade limitada a # mm');
+      cl('x', -Math.max(0, hw(d.z) - .8), Math.max(0, hw(d.z) - .8), 'X limitado a # mm: escória só fica presa no metal de solda'); break;
+    case 'lof-entrepasses': cl('z', .5, T - .5, 'profundidade limitada a # mm'); cl('larg', 1, Math.max(1, 2 * hw(d.z) - .4), 'largura limitada a # mm (largura da solda nessa profundidade)');
+      cl('x', -Math.max(0, hw(d.z) - d.larg / 2 - .2), Math.max(0, hw(d.z) - d.larg / 2 - .2), 'centro X limitado a # mm: a falta de fusão entre passes fica dentro do cordão'); break;
+    case 'trinca-interna': cl('h', .5, Math.max(.5, T - 1), 'altura limitada a # mm'); cl('z', d.h / 2 + .3, T - d.h / 2 - .3, 'profundidade do centro limitada a # mm');
+      cl('x', -(hw(d.z) + hz), hw(d.z) + hz, 'X limitado a # mm: trinca interna no metal de solda ou na ZTA'); break;
+    case 'trinca-raiz': { const zb = w.type === 'X' ? W.landB : T, bh = w.type === 'X' ? W.g2 + 1 : W.botHalf;
+      cl('h', .5, Math.max(.5, zb - .3), 'altura limitada a # mm'); cl('x', -(bh + hz), bh + hz, 'X limitado a # mm: a trinca de raiz nasce no cordão de raiz ou na margem dele'); break; }
+    case 'trinca-superficie': cl('h', .3, Math.max(.3, T - .5), 'altura limitada a # mm'); break;
+    case 'trinca-transversal': cl('z', 0, T - .5, 'profundidade do topo limitada a # mm'); cl('h', .5, Math.max(.5, T - d.z), 'altura limitada a # mm pela espessura'); break;
+    case 'mordedura': cl('prof', .1, Math.max(.1, Math.min(3, T * .2)), 'profundidade limitada a # mm'); break;
+    case 'sdh': cl('z', d.d / 2 + .5, T - d.d / 2 - .5, 'profundidade limitada a # mm: o furo tem de estar dentro da peça'); break;
+    case 'lof-bisel': {
+      let a = Math.max(0, Math.min(d.z1, d.z2)), b = Math.min(T, Math.max(d.z1, d.z2)); const a0 = a, b0 = b;
+      if (w.type === 'V') { if (b > W.landA) b = W.landA; if (a > W.landA - .3) a = Math.max(0, W.landA - Math.max(.3, b0 - a0)); }
+      else if (w.type === 'X') { const A = W.landA, B = W.landB;
+        if (a < A && b > B) { if (A - a >= b - B) b = A; else a = B; } else if (a < A && b > A) b = A; else if (a < B && b > B) a = B; else if (a >= A && b <= B) { a = B; b = Math.min(T, B + Math.max(.3, b0 - a0)); } }
+      if (b - a < .3) b = Math.min(T, a + .3);
+      if (Math.abs(a - Math.min(d.z1, d.z2)) > .049 || Math.abs(b - Math.max(d.z1, d.z2)) > .049)
+        notas.push('faixa ajustada para ' + r1(a) + ' a ' + r1(b) + ' mm: só existe bisel aí; no nariz (' + r1(W.landA) + ' a ' + r1(W.landB) + ' mm) a falta de fusão seria falta de penetração');
+      d.z1 = a; d.z2 = b; break; }
+  }
+  if (d.type === 'escoria' && p === 'tiger') { const [a, b] = PA.zonaTig(w); if (d.z + d.h / 2 > a && d.z - d.h / 2 < b) { res.off = 'nesta profundidade o cordão é TIG (' + r1(a) + ' a ' + r1(b) + ' mm) e não forma escória'; return res; } }
+  return res;
+};
 PA.newDefect = (type, y, comp, over) => {
   const t = PA.DEF_TYPES[type], d = { id: 'd' + Math.random().toString(36).slice(2, 8), type, y, comp, on: true };
   t.p.forEach(q => d[q[0]] = q[2]); return Object.assign(d, over || {});
@@ -89,7 +139,7 @@ PA.laws = function (cfg) {
     (th <= thc ? .05 : Math.pow((th - thc) / (Math.PI / 2 - thc), .4) * Math.pow(Math.cos(th), .6) * 1.9);
   const warn = new Set();
   const mk = (th, k0, n) => {
-    const sa = vW / v * Math.sin(th); if (Math.abs(sa) >= 1) { warn.add('Ângulo acima do 2º ângulo crítico: lei descartada.'); return null; }
+    const sa = vW / v * Math.sin(th); if (Math.abs(sa) >= 1) { warn.add(sc.wave === 'L' ? 'Onda L: ângulo impossível com esta cunha (acima do 1º ângulo crítico, ' + (ac1 / DEG).toFixed(1).replace('.', ',') + '° na cunha). Leis descartadas; use cunha de menor ângulo (cerca de 15° a 25°).' : 'Ângulo acima do 2º ângulo crítico: lei descartada.'); return null; }
     const al = Math.asin(sa), be = al - om;
     let uc = 0, hc = 0; for (let k = k0; k < k0 + n; k++) { const q = el(k); uc += q.u; hc += q.h; } uc /= n; hc /= n;
     const xc = xf - dir * uc, xe = xc + dir * hc * Math.tan(al), wpath = hc / Math.cos(al);
@@ -115,10 +165,11 @@ PA.laws = function (cfg) {
     return { th, al, be, xe, xc, zc: -hc, uc, hc, wpath, tW: wpath / (vW / 1000), Deff, a, N, Fe, Fs, sw, swe, w0, zR, b, we0, zRe, Fee, ang, gl, k0, n, cth: Math.cos(th), sth: Math.sin(th) };
   };
   const list = [];
-  if (p.first - 1 + p.nAct > p.nTot) warn.add('A abertura passa do último elemento do cabeçote.');
+  if (p.first - 1 + p.nAct > p.nTot) warn.add(p.nAct > p.nTot ? 'A abertura pedida é maior que o número de elementos: usados todos os ' + p.nTot + '.' : 'A abertura passava do último elemento: começa no elemento ' + (p.nTot - p.nAct + 1) + '.');
   if (sc.mode === 'S') {
     const a0 = Math.min(sc.a0, sc.a1), a1 = Math.max(sc.a0, sc.a1), st = Math.max(.1, sc.astep);
-    for (let a = a0; a <= a1 + 1e-6; a += st) { const L = mk(a * DEG, Math.max(0, p.first - 1), Math.min(p.nAct, p.nTot)); if (L) list.push(L); }
+    const nA = Math.min(p.nAct, p.nTot), k0 = Math.max(0, Math.min(p.first - 1, p.nTot - nA));
+    for (let a = a0; a <= a1 + 1e-6; a += st) { const L = mk(a * DEG, k0, nA); if (L) list.push(L); }
   } else {
     const th = sc.eAng * DEG;
     for (let k0 = 0; k0 + p.nAct <= p.nTot; k0 += Math.max(1, sc.eStep)) { const L = mk(th, k0, p.nAct); if (L) list.push(L); }
@@ -155,8 +206,9 @@ PA.prims = function (cfg, W) {
     if (w.hilo) { const s = Math.sign(w.hilo), h = Math.abs(w.hilo);
       pt({ def: 'geo', x: s * (W.g2 + .6), z: T + h * .8, y1: 0, y2: w.len, R: .25 + .2 * h, legs: [1, 3], vis: s, r: .6 }); }
   }
-  for (const d of cfg.defects) {
-    if (!d.on) continue;
+  for (const d0 of cfg.defects) {
+    if (!d0.on) continue;
+    const chk = PA.checkDef(cfg, W, d0); if (chk.off) continue; const d = chk.d;
     const y1 = d.y, y2 = d.y + d.comp, id = d.id, sd = d.lado === 'dir' ? 1 : -1;
     const r = PA.rng(parseInt(id.replace(/\D/g, '') || '7', 10) * 31 + d.y * 7 + 3), n0 = out.length;
     switch (d.type) {
@@ -217,13 +269,14 @@ PA.prims = function (cfg, W) {
         for (let i = 0; i < d.n; i++) {
           let a, b, c; do { a = r() * 2 - 1; b = r() * 2 - 1; c = r() * 2 - 1; } while (a * a + b * b > 1);
           const dd = d.d * (.6 + r() * .8), yc = y1 + d.comp * (.5 + .5 * c);
-          pt({ def: id, x: d.x + a * d.raio, z: Math.min(Math.max(d.z + b * d.raio * .7, dd), T - dd), y1: yc, y2: yc, R: .45 * dd / 2, r: dd / 2 });
+          const zp = Math.min(Math.max(d.z + b * d.raio * .7, dd), T - dd), hwp = Math.max(0, W.half(zp) - dd / 2);
+          pt({ def: id, x: Math.max(-hwp, Math.min(hwp, d.x + a * d.raio)), z: zp, y1: yc, y2: yc, R: .45 * dd / 2, r: dd / 2 });
         }
         break; }
       case 'escoria': {
         for (let i = 0; i < 8; i++) { const a = y1 + r() * d.comp * .5, b = Math.min(y2, a + d.comp * (.25 + r() * .5));
           pt({ def: id, x: d.x + (r() - .5) * 2, z: Math.min(Math.max(d.z + (r() - .5) * d.h, .5), T - .5), y1: a, y2: b, R: .28, r: .35 + r() * d.h * .3 }); }
-        for (let i = 0; i < 3; i++) { const an = r() * Math.PI, cx = d.x + (r() - .5) * 2, cz = d.z + (r() - .5) * d.h * .6, hh = d.h * .7, a = y1 + r() * d.comp * .4;
+        for (let i = 0; i < 3; i++) { const an = r() * Math.PI, cx = d.x + (r() - .5) * 2, cz = Math.min(T - .5, Math.max(.5, d.z + (r() - .5) * d.h * .6)), hh = d.h * .7, a = y1 + r() * d.comp * .4;
           fc({ def: id, x1: cx - Math.cos(an) * hh / 2, z1: cz - Math.sin(an) * hh / 2, x2: cx + Math.cos(an) * hh / 2, z2: cz + Math.sin(an) * hh / 2, y1: a, y2: Math.min(y2, a + d.comp * .5), R: .6, rough: .7, hidden: 1 }); }
         break; }
       case 'mordedura': {
@@ -472,7 +525,28 @@ PA.build = function (cfg) {
       } }
   }
   C.cov = cells; C.covPct = cells.length ? cells.filter(c => c[2]).length / cells.length * 100 : 100;
+  C.warn = C.L.warn.concat(PA.setupWarn(C));
   return C;
+};
+
+/* combinações de setup incoerentes ou fora do uso normal */
+PA.setupWarn = function (C) {
+  const cfg = C.cfg, w = cfg.weld, p = cfg.probe, sc = cfg.scan, out = [], f = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+  if (w.type !== 'none' && sc.index < C.W.capHalf + 1) out.push('Index de ' + f(sc.index) + ' mm: a frente da cunha fica sobre o reforço (meia largura ' + f(C.W.capHalf) + ' mm). Na prática o cabeçote não apoia na chapa; aumente o index.');
+  if (p.dual && sc.legs > 1) out.push('Cabeçote dual (DLA/DMA) é feito para a perna direta: na 2ª perna o cruzamento dos feixes já ficou para trás.');
+  if (p.dual && p.cross > C.T) out.push('Cruzamento dos feixes (' + f(p.cross) + ' mm) abaixo da espessura (' + f(C.T) + ' mm).');
+  if (p.ny > 1 && !p.dual && Math.abs(p.steer || 0) > 0 && p.ny < 3) out.push('Com só ' + p.ny + ' elementos na elevação o direcionamento em skew perde muito sinal.');
+  if (cfg.mat.aniso && w.type !== 'none' && sc.wave === 'T') out.push('Onda transversal em solda austenítica: desvio e atenuação fortes no cordão. O usual é onda longitudinal.');
+  if (/aluminio/.test(cfg.mat.preset) && /^(er|tub|sub|tiger)$/.test(w.proc)) out.push('Processo pouco usual em alumínio (o normal é TIG ou MIG).');
+  const rt = 2 * C.A.a * C.legs * C.T / Math.cos(60 * DEG); if (rt > 30) out.push('Atenuação de ' + f(rt) + ' dB ida e volta no fim da faixa: frequência alta para este grão. Considere uma frequência menor.');
+  if (cfg.disp.gate.start >= C.range) out.push('Gate A começa depois do fim da faixa de percurso.');
+  const wd = cfg.wedge, om = wd.angle * DEG, uEnd = wd.u1 + (p.nTot - 1) * p.pitch * Math.cos(om) + p.pitch / 2;
+  if (uEnd > wd.len) out.push('O último elemento fica a ' + f(uEnd) + ' mm da frente, além do comprimento da cunha (' + f(wd.len) + ' mm): confira cunha e cabeçote.');
+  const larg = p.dual ? p.sep + p.elev : p.elev; if (larg > wd.width) out.push('O cabeçote (' + f(larg) + ' mm na elevação' + (p.dual ? ', Tx + Rx' : '') + ') é mais largo que a cunha (' + f(wd.width) + ' mm).');
+  if (p.dual && p.sep < p.elev) out.push('Separação entre Tx e Rx menor que a elevação de cada um: as duas matrizes se sobrepõem.');
+  if (cfg.mat.vT >= cfg.mat.vL) out.push('Velocidade transversal maior ou igual à longitudinal: impossível num sólido. Confira o material.');
+  if (cfg.mat.vL <= wd.vW) out.push('Velocidade longitudinal da peça menor que a da cunha: não há refração útil.');
+  return out;
 };
 
 /* ---------- mapa de detectabilidade na seção ----------
@@ -606,7 +680,7 @@ PA.volumes = function (C, progress, done) {
 
 /* ---------- situações de campo ---------- */
 PA.defaultCfg = () => ({
-  weld: { type: 'V', T: 20, bevel: 30, rootFace: 1.5, gap: 2, xMid: .5, capOver: 1.5, capH: 2, rootOver: 1.2, rootH: 1.4, hilo: 0, haz: 2, len: 300 },
+  weld: { proc: 'er', type: 'V', T: 20, bevel: 30, rootFace: 1.5, gap: 2, xMid: .5, capOver: 1.5, capH: 2, rootOver: 1.2, rootH: 1.4, hilo: 0, haz: 2, len: 300 },
   mat: Object.assign({ preset: 'aco-carbono', bend: 1 }, PA.MATERIALS['aco-carbono']),
   probe: { f: 5, bw: 60, nTot: 32, pitch: .6, elev: 10, nAct: 16, first: 1, dual: false, sep: 12, cross: 25, ny: 1, steer: 0 },
   wedge: { mat: 'rexolite', vW: 2330, angle: 36, h1: 6, u1: 9, len: 38, width: 24 },
@@ -618,7 +692,7 @@ const D = PA.newDefect;
 PA.SCENARIOS = [
   { id: 'padrao', nome: 'Chapa 20 mm em V com defeitos variados',
     nota: 'Sete defeitos ao longo do cordão, cabeçote do lado esquerdo com index de 30 mm. Varra o cordão e compare a forma de cada indicação no S-scan e na vista final.',
-    set: c => { c.defects = [D('trinca-raiz', 15, 25, { h: 3, x: .5, incl: 5 }), D('poro-agrupado', 55, 16), D('lof-bisel', 90, 30, { lado: 'esq', z1: 5, z2: 12 }),
+    set: c => { c.weld.proc = 'er'; c.defects = [D('trinca-raiz', 15, 25, { h: 3, x: .5, incl: 5 }), D('poro-agrupado', 55, 16), D('lof-bisel', 90, 30, { lado: 'esq', z1: 5, z2: 12 }),
       D('lop', 140, 35), D('escoria', 195, 25), D('mordedura', 240, 22, { lado: 'dir', prof: .8 }), D('lof-entrepasses', 275, 15, { z: 7, x: 0, larg: 8 })]; } },
   { id: 'calibracao', nome: 'Bloco com furos SDH Ø2 mm (ACG/TCG)',
     nota: 'Bloco de 30 mm sem solda com furos Ø2 mm a 5, 10, 15, 20 e 25 mm. Troque a correção de ganho entre Nenhuma, ACG e ACG + TCG e veja todos os furos irem a 80%.',
@@ -632,26 +706,26 @@ PA.SCENARIOS = [
     set: c => { c.defects = [D('lof-bisel', 60, 180, { lado: 'esq', z1: 4, z2: 13 })]; } },
   { id: 'inox', nome: 'Inox austenítico: ruído e atenuação',
     nota: 'Grão grosso e solda com grãos colunares. Compare 5 MHz com 2,25 MHz e onda transversal com longitudinal. Repare como o TCG levanta o ruído no fundo.',
-    set: c => { Object.assign(c.mat, { preset: 'inox-austenitico' }, PA.MATERIALS['inox-austenitico']); c.weld.T = 25; c.scan.index = 32;
+    set: c => { Object.assign(c.mat, { preset: 'inox-austenitico' }, PA.MATERIALS['inox-austenitico']); c.weld.T = 25; c.weld.proc = 'tig'; c.scan.index = 32;
       c.defects = [D('trinca-raiz', 40, 30, { h: 4 }), D('lof-bisel', 130, 40, { lado: 'dir', z1: 6, z2: 14 }), D('poro-agrupado', 220, 20, { z: 12 })]; } },
   { id: 'espessa', nome: 'Chapa 40 mm em X (duplo V)',
     nota: 'Junta em X com nariz no meio. A falta de penetração fica embutida, sem efeito de canto, e por isso responde bem menos que numa junta em V. Use as duas pernas e confira a cobertura.',
-    set: c => { Object.assign(c.weld, { type: 'X', T: 40, bevel: 30, rootFace: 2, gap: 2.5, capOver: 2, capH: 2.5 }); Object.assign(c.probe, { f: 2.25, pitch: 1, nTot: 32, nAct: 16, elev: 12 });
+    set: c => { Object.assign(c.weld, { proc: 'sub', type: 'X', T: 40, bevel: 30, rootFace: 2, gap: 2.5, capOver: 2, capH: 2.5 }); Object.assign(c.probe, { f: 2.25, pitch: 1, nTot: 32, nAct: 16, elev: 12 });
       Object.assign(c.wedge, { angle: 36, h1: 8, u1: 11, len: 50, width: 30 }); Object.assign(c.scan, { index: 45, fVal: 30, a0: 40, a1: 70 }); c.disp.gate.width = 260;
-      c.defects = [D('lop', 40, 50), D('escoria', 120, 30, { z: 12, x: -3, h: 2 }), D('lof-entrepasses', 180, 30, { z: 28, x: 2, larg: 8 }), D('lof-bisel', 240, 40, { lado: 'esq', z1: 6, z2: 16 })]; } },
+      c.defects = [D('lop', 40, 50), D('escoria', 120, 30, { z: 12, x: -3, h: 2 }), D('lof-entrepasses', 180, 30, { z: 28, x: 0, larg: 7 }), D('lof-bisel', 240, 40, { lado: 'esq', z1: 6, z2: 16 })]; } },
   { id: 'dla-inox', nome: 'Inox 50 mm, solda austenítica: dual linear (DLA) com onda L',
     nota: 'Chapa de 50 mm em aço inox 304/316, junta em X com solda austenítica de grão colunar. Cabeçote dual linear de 2,25 MHz (2 × 32 elementos de 10 mm de elevação, Tx e Rx separados de 14 mm, feixes cruzando a 25 mm), onda longitudinal de 45° a 70°, só a perna direta. Desligue "Dual linear" na aba Cabeçote, ou troque para onda transversal, e compare o ruído perto da superfície e dentro da solda.',
-    set: c => { Object.assign(c.weld, { type: 'X', T: 50, bevel: 25, rootFace: 2, gap: 2, xMid: .5, capOver: 2, capH: 2.5, haz: 3 });
+    set: c => { Object.assign(c.weld, { proc: 'tiger', type: 'X', T: 50, bevel: 25, rootFace: 2, gap: 2, xMid: .5, capOver: 2, capH: 2.5, haz: 3 });
       Object.assign(c.mat, { preset: 'inox-austenitico' }, PA.MATERIALS['inox-austenitico'], { grain: 150 });
       Object.assign(c.probe, { f: 2.25, bw: 60, nTot: 32, pitch: 1, elev: 10, nAct: 24, first: 1, dual: true, sep: 14, cross: 25 });
       Object.assign(c.wedge, { mat: 'rexolite', vW: 2330, angle: 20, h1: 9, u1: 10, len: 52, width: 44 });
       Object.assign(c.scan, { wave: 'L', mode: 'S', a0: 45, a1: 70, astep: 1, focus: 'depth', fVal: 25, index: 30, legs: 1 });
       Object.assign(c.disp, { corr: 'tcg', dGain: 6 }); c.disp.gate.width = 170;
       c.defects = [D('lof-bisel', 30, 40, { lado: 'esq', z1: 8, z2: 20 }), D('trinca-raiz', 95, 30, { h: 5, x: 0, incl: 0 }), D('escoria', 150, 25, { x: -2, z: 18, h: 2.5 }),
-        D('poro-agrupado', 200, 20, { z: 30, x: 3, raio: 4, d: 1.5 }), D('lof-bisel', 245, 40, { lado: 'esq', z1: 30, z2: 42 })]; } },
+        D('poro-agrupado', 200, 20, { z: 33, x: 0, raio: 2.5, d: 1.5 }), D('lof-bisel', 245, 40, { lado: 'esq', z1: 30, z2: 42 })]; } },
   { id: 'dma-inox', nome: 'Inox 50 mm, solda austenítica: dual matrix (DMA) com onda L',
     nota: 'Mesmo tipo de junta do caso DLA, agora com cabeçote dual matrix de 2,25 MHz (2 × 16 × 4 elementos, Tx e Rx separados 14 mm, foco na elevação no cruzamento de 30 mm). Os grãos colunares desviam e alargam o feixe (trajeto real tracejado em azul no S-scan). Dois defeitos estão girados em planta: teste o direcionamento em skew na aba Cabeçote e veja o mapa de detectabilidade no fim da página.',
-    set: c => { Object.assign(c.weld, { type: 'X', T: 50, bevel: 25, rootFace: 2, gap: 2, xMid: .5, capOver: 2, capH: 2.5, haz: 3 });
+    set: c => { Object.assign(c.weld, { proc: 'tiger', type: 'X', T: 50, bevel: 25, rootFace: 2, gap: 2, xMid: .5, capOver: 2, capH: 2.5, haz: 3 });
       Object.assign(c.mat, { preset: 'inox-austenitico' }, PA.MATERIALS['inox-austenitico'], { grain: 150, bend: 1 });
       Object.assign(c.probe, { f: 2.25, bw: 60, nTot: 16, pitch: 1, elev: 12, nAct: 16, first: 1, dual: true, sep: 14, cross: 30, ny: 4, steer: 0 });
       Object.assign(c.wedge, { mat: 'rexolite', vW: 2330, angle: 20, h1: 9, u1: 10, len: 50, width: 48 });
